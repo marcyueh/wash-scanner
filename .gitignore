@@ -1,0 +1,11 @@
+.local/
+.env
+.env.*
+*.csv
+*.xlsx
+*.xls
+*.pem
+*.key
+*.pfx
+*.p12
+node_modules/

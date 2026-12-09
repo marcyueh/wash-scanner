@@ -1,0 +1,480 @@
+import {$,el,money,price,request,safe,stamp,table,ticker,message,profile,profileName,preference,scanQuoteCounts,symbolText,wireWatchlists} from './ui.js';
+import {showAnalysis,showTrades,importLog,wireRecords} from './records.js';
+import {initRanges,rangeValues,showRanges} from './scan-ranges.js';
+import {amountText,clearingDates} from './calendar.js';
+
+const pages={scanner:'Symbol scanner',analysis:'Wash-sale analysis',history:'Trade history',import:'Statement import'};
+let mode=new URLSearchParams(location.search).get('mode') || preference('mode') || 'live';
+if(mode!=='live')mode='sample';
+let state, busy=false, dirty=false, watchTab='matches', modeVersion=0;
+let scanController;
+const refreshLists=wireWatchlists(()=>mode,currentResult);
+const pendingKey=target=>'wash.'+profile+'.'+target+'.pendingCriteria';
+const saveTimers={},saveQueues={};
+function saveRanges(target){
+  clearTimeout(saveTimers[target]);
+  const save=async()=>{
+    const key=pendingKey(target),pending=localStorage.getItem(key);
+    if(!pending)return;
+    try{
+      const updated=await request('criteria',target,JSON.parse(pending));
+      if(localStorage.getItem(key)!==pending)return;
+      localStorage.removeItem(key);
+      if(target===mode && state && $('filters').checkValidity() && JSON.stringify(rangeValues())===pending){
+        if(target==='live' && state.broker.revision===updated.previousRevision)state.broker.revision=updated.revision;
+        state.filters=updated.filters;state.result=updated.result;dirty=false;
+        $('criteriaStatus').textContent='Criteria saved';renderScanner();
+      }
+    }catch(e){if(mode===target)$('criteriaStatus').textContent='Saved in this browser. Workspace save failed. '+e.message;}
+  };
+  return saveQueues[target]=(saveQueues[target] || Promise.resolve()).then(save);
+}
+initRanges(()=>{
+  if(!state || busy)return;
+  dirty=true;renderScanner();
+  if(!$('filters').checkValidity()){
+    $('criteriaStatus').textContent='Check your scan criteria.';return;
+  }
+  const target=mode;
+  localStorage.setItem(pendingKey(target),JSON.stringify(rangeValues()));
+  $('criteriaStatus').textContent='Saving criteria…';
+  clearTimeout(saveTimers[target]);saveTimers[target]=setTimeout(()=>saveRanges(target),250);
+});
+let updatingSkip=false;
+const route=()=>Object.hasOwn(pages,location.hash.slice(1)) ? location.hash.slice(1) : 'scanner';
+function setMode(value) {
+  mode=value;$('mode').value=value;localStorage.setItem('wash.'+profile+'.mode',value);
+  refreshLists();
+  window.history.replaceState(null,'',location.pathname+'?profile='+profile+location.hash);
+}
+function renderScanner() {
+  if (!state) return;
+  $('avgVolumeEnabled').disabled=busy || state.filters.avgVolumeEnabled===undefined;
+  const h=state.history,r=dirty || busy || state.filters.universe!==$('universe').value ? null : state.result;
+  const roth=$('universe').value==='roth';
+  const roundTrips=roth?clearingDates([...h.open,...(h.modeledWindows??[])]):new Map();
+  const windowCount=[...roundTrips.values()].reduce((sum,group)=>sum+group.symbols.length,0);
+  $('rothWindows').hidden=!roth;
+  if(!roth && watchTab==='rothWindows')watchTab='matches';
+  $('fillStatus').textContent=mode==='sample'?'Fictional fills and quotes':'Latest fill · '+stamp(h.last)+' ET';
+  for(const [id,count] of [['mScanned',r?.checked],['mWithin',r?.rows.length],['mRange',r && r.rows.length+r.withheld.length],['mHeld',r?.withheld.length]])
+    $(id).textContent=count==null?'—':count.toLocaleString();
+  if(!busy)$('subtitle').textContent=r?(mode==='sample'?'Sample scan':'Quote sweep')+' · '+stamp(r.received)+' ET':'Symbols within your scan criteria';
+  $('saveWatchlist').disabled=$('copy').disabled=$('export').disabled=!r?.rows.length;
+  $('saveWatchlist').title='Save the matching symbols';
+  for(const [id,label,count] of [['matches','Matches',r?.rows.length],['held','Held out',r?.withheld.length],['rothWindows','Roth round-trip windows',windowCount]]) {
+    const active=id===watchTab;
+    $(id).classList.toggle('active',active);$(id).setAttribute('aria-pressed',String(active));
+    $(id).textContent=label+(count==null?'':' ('+count+')');
+  }
+  const held=watchTab==='held';
+  let hint=held?'No symbols held out within these ranges.':'No eligible symbols within these ranges.';
+  if(!r)hint=busy?'Scanning the stock universe…':dirty?'Scan to apply your updated criteria.':h.count?'Connect market data and run a scan.':'Import a TOS statement and connect market data to build a live watchlist.';
+  if(!r && !busy && h.count && state.filters.avgVolumeEnabled)hint='Run a new scan to load average daily volume for these ranges.';
+  if(watchTab==='rothWindows'){
+    const windowRows=[];
+    for(const date of [...roundTrips.keys()].sort()){
+      for(const {symbol,windows} of roundTrips.get(date).symbols){
+        const modeled=windows.find(w=>w.modeled);
+        if(modeled){
+          windowRows.push([ticker(symbol),'By '+date,modeled.buyClearDate,modeled.sellClearDate,'Modeled',amountText(modeled.cents,modeled.maxCents)]);
+          continue;
+        }
+        const buy=windows.find(w=>!w.short),sell=windows.find(w=>w.short);
+        windowRows.push([ticker(symbol),date,buy?.clearDate,sell?.clearDate,(buy?.shares??0)+(sell?.shares??0),money((buy?.cents??0)+(sell?.cents??0))]);
+      }
+    }
+    table($('resultBody'),['Symbol','Round trip clears (ET)','Buy clears','Sell clears','Unmatched shares','Taxable loss at risk'],windowRows,
+      h.hasTaxableFills?'No open Roth round-trip windows in resolved trades.':'Import taxable trade records to see Roth round-trip windows.');
+  }else if(held) {
+    table($('resultBody'),['Symbol','Reason',...(roth?['Round trip clears (ET)']:[])],(r?.withheld || []).map(q=>[
+      ticker(q.symbol),el('span',q.reason,'reason'),...(roth?[q.roundTripClearDate??'—']:[])]),hint);
+  }else{
+    const risk=state.filters.universe==='risk';
+    const avg=state.filters.avgVolumeEnabled;
+    table($('resultBody'),['Symbol','Spread','Last price','Volume',...(avg?['Avg daily vol.']:[]),'Quote (ET)',...(risk?['Max loss at risk']:[]),''],(r?.rows||[]).map(q=>[
+      el('strong',q.symbol,'ticker'),price(q.spread),price(q.price),q.volume.toLocaleString(),
+      ...(avg?[q.avgVolume.toLocaleString()]:[]),
+      new Date(q.received).toLocaleTimeString('en-US',{timeZone:'America/New_York',hour12:false}),
+      ...(risk?[q.riskCents>0 && q.riskCents<1?'<$0.01':price(q.riskCents/100)]:[]),skipButton(q.symbol,true)
+    ]),hint);
+  }
+  const notes={new:'New symbols have no trades in the imported records.',noLoss:'Returning symbols must be flat across accounts with no loss on any closed taxable lot after fees and basis adjustments.',risk:'Returning symbols must be flat. The limit applies to unmatched losses in the symbol’s open buy and short-loss windows across imported accounts.'};
+  const rothNote=!h.hasTaxableFills?'Import your regular account statement or sync taxable TradeStation fills to check Roth round trips.':
+    watchTab==='rothWindows'?'Each symbol clears on the first calendar day outside both windows across your imported accounts. Dates assume no new trades. Other scanner exclusions can still apply.':
+    'Roth mode holds out symbols if either buying or selling could match a taxable loss. Round-trip dates assume no new trades.';
+  $('resultNote').textContent=(mode==='sample'?'Fictional sample data. ':'')+(roth?rothNote:notes[state.filters.universe]||notes.new)+' Use Skip after a loss before the next import or sync.';
+  if(r?.missingAvgVolume)$('resultNote').textContent+=' '+r.missingAvgVolume+' symbols excluded for incomplete daily volume history.';
+  if(r?.missingQuotes)$('resultNote').textContent+=' TradeStation did not return quotes for '+r.missingQuotes+' symbols.';
+  if(mode==='live' && (roth || state.filters.universe!=='new') && h.sources?.length)
+    $('resultNote').textContent+=' Data through '+h.sources.map(s=>s.label+' '+(s.through||'unknown')).join(' · ')+'.';
+  const skipped=state.filters.exclude.split(', ').filter(Boolean);
+  $('skipCount').textContent='('+skipped.length+')';
+  $('skippedSymbols').replaceChildren(...skipped.map(symbol=>skipButton(symbol,false)));
+}
+function skipButton(symbol,skip) {
+  const button=el('button',skip?'Skip':'Remove '+symbol,'outline');
+  button.type='button';button.setAttribute('aria-label',(skip?'Skip ':'Remove skip for ')+symbol);
+  button.disabled=updatingSkip || busy;
+  button.onclick=safe(()=>setSkip(symbol,skip));
+  return button;
+}
+async function setSkip(symbol,skip) {
+  if(updatingSkip || busy)return;
+  updatingSkip=true;
+  const target=mode;
+  try{
+    const data=await request('skip',target,{symbol,skip});
+    if(target!==mode)return;
+    state=data;$('skipSymbol').value='';
+    message(skip?symbol+' is on your skip list.':symbol+' removed from your skip list.');
+  }finally{updatingSkip=false;renderScanner();}
+}
+$('skipForm').onsubmit=safe(async e=>{
+  e.preventDefault();await setSkip($('skipSymbol').value.trim().toUpperCase(),true);
+});
+function apply(data) {
+  state=data;dirty=false;
+  const assumptions=data.history.assumptions??[];
+  $('assumptionsPanel').hidden=!assumptions.length;
+  $('assumptionRows').replaceChildren(...assumptions.map(note=>{
+    const details=el('details');
+    details.append(el('summary',note.symbol+' · '+(note.active?'Applied':'Source changed — review')),el('p',note.description));
+    const wrap=el('div',null,'table-wrap');
+    table(wrap,['Account','Order placed (ET)','Reported time (ET)','Shares','Price','Broker effect'],
+      note.entries.map(f=>[f.account,stamp(f.brokerOpened),stamp(f.time),f.qty,price(f.price),f.opening==null?'Unspecified':f.opening?'Open':'Close']),'');
+    details.append(wrap);
+    return details;
+  }));
+  const pending=localStorage.getItem(pendingKey(mode));
+  showRanges(pending?{...state.filters,...JSON.parse(pending)}:state.filters);
+  $('criteriaStatus').textContent=pending?'Saving ranges…':'';
+  if(pending){dirty=true;void saveRanges(mode);}
+  $('run').disabled=false;
+  $('refreshWindows').disabled=refreshing || busy;
+  renderScanner();showAnalysis(state);
+  renderConnection(state.connected);
+  renderCredentials(state);
+  renderBroker(state.broker);
+}
+function renderConnection(connected){
+  const status=$('sessionStatus');
+  status.hidden=!connected;
+  $('quickConnect').hidden=connected;
+  status.textContent='TradeStation · '+(connected?'Connected':'Signed out');
+  status.classList.toggle('connected',connected);
+  $('connectStatus').textContent=connected?'TradeStation market data is connected.':state.hasKeys?'A client key is available. Connect to start a live session.':'Connect TradeStation for live bid and ask quotes.';
+  $('connectForm').hidden=connected;
+}
+function renderCredentials(data){
+  $('credentialStatus').textContent=data.remembered?'Credentials saved for '+profileName+'. Connect will use them automatically.':
+    data.savedKeyLocked?'Windows could not unlock the previous credentials. Enter both values and save them for this Windows login.':
+    data.hasKeys?'Credentials are available to connect. You can save them for '+profileName+'.':
+    'Save the client ID and secret for '+profileName+' on this Windows account.';
+  $('forget').hidden=!data.remembered;
+}
+function enteredCredentials(){
+  return {id:$('client').value.trim(),secret:$('secret').value.trim()};
+}
+function clearCredentialFields(){
+  $('client').value='';$('secret').value='';
+}
+$('credentialForm').onsubmit=async e=>{
+  e.preventDefault();
+  $('saveCredentials').disabled=$('connectBtn').disabled=$('forget').disabled=true;
+  $('dialogError').textContent='';
+  try{
+    const status=await request('savecredentials',mode,enteredCredentials());
+    clearCredentialFields();
+    if(state)Object.assign(state,status);
+    renderCredentials(status);
+  }catch(e){$('dialogError').textContent=e.message;}
+  finally{$('saveCredentials').disabled=$('connectBtn').disabled=$('forget').disabled=false;}
+};
+let syncing=false;
+function renderBroker(broker){
+  if(!broker)return;
+  const live=mode==='live',linked=broker.linked;
+  $('brokerStatus').textContent=!live?'Switch to Live market to sync brokerage records for '+profileName+'.':linked?
+    broker.registration+' · Last sync '+stamp(broker.checkedAt)+' ET · History requested from '+broker.since+
+    ' · '+broker.review+' review items · '+broker.unsupported+' non-stock orders excluded. '+
+    (broker.error?'Sync failed: '+broker.error:broker.busy?'Syncing…':state.connected?'Auto-sync every 5 minutes while connected.':'Reconnect to resume auto-sync.'):
+    broker.access?'Connected. Choose a USD equity account to import its filled stock orders into '+profileName+'’s ledger.':
+    'Connect with Read brokerage records enabled to import filled stock orders into '+profileName+'’s ledger.';
+  if(live && state.connected && !broker.access)$('brokerStatus').textContent='Disconnect and reconnect with brokerage records enabled to sync orders.';
+  if(live && broker.needsFeeBackfill)$('brokerStatus').textContent+=' The next full sync will update routing fees on available historical orders.';
+  $('brokerSetup').hidden=live && broker.access;
+  $('brokerSetup').textContent=!live?'Switch to Live market':state.connected?'Manage connection':'Connect TradeStation';
+  $('loadAccounts').hidden=!live || !broker.access;
+  $('loadAccounts').textContent=linked?'Review account registration':'Choose brokerage account';
+  $('syncNow').hidden=!live || !broker.access || !linked;
+  if(!live || !broker.access)$('brokerForm').hidden=true;
+}
+$('loadAccounts').onclick=async()=>{
+  $('brokerError').textContent='';$('loadAccounts').disabled=true;
+  try{
+    const accounts=await request('brokeraccounts','live');
+    if(!accounts.length)throw Error('No supported USD equity accounts were returned.');
+    if(mode!=='live' || !state.broker.access)return;
+    $('brokerAccount').replaceChildren(new Option('Select account',''),...accounts.map(a=>new Option(a.label,a.key)));
+    if(state.broker.linked)$('brokerAccount').value=state.broker.accountKey;
+    $('brokerType').value=state.broker.registration || '';$('brokerForm').hidden=false;$('brokerAccount').focus();
+  }catch(e){$('brokerError').textContent=e.message;}finally{$('loadAccounts').disabled=false;}
+};
+async function syncRecords(payload){
+  if(syncing)return;
+  syncing=true;$('brokerError').textContent='';$('brokerStatus').textContent='Retrieving brokerage orders…';
+  const controls=[$('loadAccounts'),$('syncNow'),...$('brokerForm').elements];
+  for(const control of controls)control.disabled=true;
+  try{const data=await request('brokersync','live',payload);$('brokerForm').hidden=true;setMode('live');apply(data);await navigate();}
+  catch(e){$('brokerError').textContent=e.message;renderBroker(state.broker);}
+  finally{syncing=false;for(const control of controls)control.disabled=false;}
+}
+$('brokerForm').onsubmit=e=>{e.preventDefault();void syncRecords({account:$('brokerAccount').value,registration:$('brokerType').value});};
+$('syncNow').onclick=()=>syncRecords({});
+const marketDay=new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York'});
+let refreshing=false;
+async function updateWindowView(fresh){
+  if(dirty){
+    // A date change must not discard a range the user is still editing.
+    state.history=fresh.history;state.broker=fresh.broker;
+    if(JSON.stringify(state.filters)===JSON.stringify(fresh.filters))state.result=fresh.result;
+    renderScanner();showAnalysis(state);
+  }else apply(fresh);
+  await navigate();
+}
+$('refreshWindows').onclick=safe(async()=>{
+  if(!state || refreshing || busy)return;
+  const snapshot=state,target=mode,version=modeVersion;
+  refreshing=true;$('refreshWindows').disabled=true;
+  try{
+    const fresh=await request('refresh',target,{});
+    if(state!==snapshot || modeVersion!==version || target!==mode || busy)return;
+    await updateWindowView(fresh);
+    message('Wash-sale windows refreshed from saved trades for '+marketDay.format(fresh.history.asOf)+' (Eastern).');
+  }finally{refreshing=false;$('refreshWindows').disabled=busy;}
+});
+let checkingSession=false;
+async function checkSession(){
+  if(checkingSession || document.hidden || !state || busy || syncing || refreshing)return;
+  checkingSession=true;
+  try{
+    const snapshot=state,target=mode;
+    const newDay=marketDay.format(snapshot.history.asOf)!==marketDay.format(Date.now());
+    const b=await request('syncstatus','live');
+    // Older running servers only expose market-data-only sessions in state.
+    const connected=b.connected??(b.access || (await request('state','sample')).connected);
+    if(state!==snapshot || mode!==target)return;
+    const changed=b.revision!==snapshot.broker.revision || b.syncedAt!==snapshot.broker.syncedAt || b.checkedAt!==snapshot.broker.checkedAt;
+    snapshot.connected=connected;
+    renderConnection(connected);
+    renderBroker(b);
+    if(mode==='live' && (newDay || changed)){
+      const fresh=await request('state','live');
+      if(state===snapshot && mode==='live' && !busy && !refreshing)await updateWindowView(fresh);
+    }else snapshot.broker=b;
+  }catch{
+    $('sessionStatus').hidden=false;
+    $('quickConnect').hidden=true;
+    $('sessionStatus').textContent='TradeStation · Status unavailable';
+    $('sessionStatus').classList.remove('connected');
+  }finally{checkingSession=false;}
+}
+setInterval(checkSession,30000);
+document.addEventListener('visibilitychange',checkSession);
+async function navigate() {
+  const current=route();
+  for(const [key,title] of Object.entries(pages)){
+    const active=current===key;$(key).hidden=!active;
+    const link=document.querySelector('nav a[href="#'+key+'"]');
+    if(active){link.setAttribute('aria-current','page');$('breadcrumb').textContent=profileName+'  /  '+title;document.title=profileName+' · '+title+' · Wash Scanner';}
+    else link.removeAttribute('aria-current');
+  }
+  if(!state)return;
+  if(current==='history')await showTrades(mode);
+  if(current==='analysis')showAnalysis(state);
+  if(current==='import')importLog(mode==='live'?state.history:(await request('state','live')).history);
+}
+const returnKey='wash.'+profile+'.returnToImport';
+const savedRoute=sessionStorage.getItem(returnKey);
+const returnRoute=savedRoute==='1'?'import':savedRoute;
+if(!location.hash && new URLSearchParams(location.search).get('mode')==='live' && Object.hasOwn(pages,returnRoute)){
+  window.history.replaceState(null,'',location.pathname+location.search+'#'+returnRoute);
+}
+sessionStorage.removeItem(returnKey);
+setMode(mode);
+localStorage.setItem('wash.profile',profile);
+$('profile').value=profile;
+$('profile').onchange=()=>{
+  location.assign(location.pathname+'?profile='+$('profile').value+location.hash);
+};
+window.addEventListener('pageshow',()=>{$('profile').value=profile;});
+$('importBtn').textContent='Import into '+profileName+'’s live ledger';
+$('importOwner').textContent='Sync TradeStation orders or import a thinkorswim CSV into '+profileName+'’s live ledger.';
+$('mode').onchange=safe(async()=>{
+  const ticket=++modeVersion,target=$('mode').value;
+  let next;
+  try {next=await request('state',target);}catch(e){if(ticket===modeVersion)$('mode').value=mode;throw e;}
+  if(ticket!==modeVersion)return;
+  setMode(target);watchTab='matches';message('');apply(next);await navigate();
+});
+for(const tab of ['matches','held','rothWindows'])$(tab).onclick=()=>{watchTab=tab;renderScanner();};
+$('filters').onsubmit=safe(async event=>{
+  event.preventDefault();
+  if(busy){scanController?.abort();return;}
+  const controller=scanController=new AbortController();
+  const payload=rangeValues();
+  message('');busy=true;dirty=true;watchTab='matches';renderScanner();
+  $('run').toggleAttribute('data-scanning',true);
+  $('quoteProgress').removeAttribute('value');
+  $('scanPercent').textContent='';
+  $('subtitle').textContent='Preparing scan…';
+  $('scanProgress').hidden=false;
+  $('resultBody').setAttribute('aria-busy','true');
+  for(const box of $('filters').querySelectorAll('fieldset'))box.disabled=true;
+  for(const id of ['mode','profile','importBtn','refreshWindows'])$(id).disabled=true;
+  $('run').textContent=mode==='live'?'Stop scan':'Scanning…';
+  let polling=false;
+  const timer=mode==='live'?setInterval(async()=>{
+    if(polling)return;
+    polling=true;
+    try{
+      const {message}=await request('progress',mode,undefined,{},controller.signal);
+      if(scanController!==controller || controller.signal.aborted || !message)return;
+      $('subtitle').textContent=message;
+      const counts=scanQuoteCounts(message);
+      if(counts){
+        $('quoteProgress').max=counts.total;
+        $('quoteProgress').value=counts.checked;
+        $('scanPercent').textContent=Math.floor(100*counts.checked/counts.total)+'%';
+      }
+    }catch{}finally{polling=false;}
+  },1000):null;
+  try{
+    await saveRanges(mode);
+    controller.signal.throwIfAborted();
+    apply(await request('scan',mode,payload,{},controller.signal));
+  }catch(error){
+    dirty=!!localStorage.getItem(pendingKey(mode));
+    if(!controller.signal.aborted){state.result=null;throw error;}
+    message('Scan stopped.');
+  }finally{
+    clearInterval(timer);busy=false;scanController=null;$('run').textContent='Scan watchlist';
+    $('run').removeAttribute('data-scanning');
+    $('scanProgress').hidden=true;
+    $('resultBody').removeAttribute('aria-busy');
+    for(const box of $('filters').querySelectorAll('fieldset'))box.disabled=false;
+    for(const id of ['mode','profile','importBtn'])$(id).disabled=false;
+    $('refreshWindows').disabled=refreshing;
+    renderScanner();
+  }
+});
+async function currentResult(){
+  const snapshot=state,target=mode;
+  if(!snapshot || dirty || busy)return null;
+  if(target==='live'){
+    const status=await request('syncstatus',target);
+    if(snapshot!==state || target!==mode || dirty || busy)return null;
+    if(status.revision!==snapshot.broker.revision || marketDay.format(snapshot.history.asOf)!==marketDay.format(Date.now())){
+      const fresh=await request('state',target);
+      if(snapshot===state && target===mode && !busy)await updateWindowView(fresh);
+      message('Your watchlist changed. Review the updated matches and try again.');
+      return null;
+    }
+  }
+  return state.result;
+}
+$('copy').onclick=safe(async()=>{
+  const r=await currentResult();
+  if(!r?.rows.length)return;
+  const symbols=r.rows.map(q=>q.symbol);
+  await navigator.clipboard.writeText(symbolText(symbols));
+  message('Copied '+symbols.length+' symbols.');
+});
+$('export').onclick=safe(async()=>{
+  const r=await currentResult();
+  if(!r?.rows.length)return;
+  const risk=state.filters.universe==='risk';
+  const avg=state.filters.avgVolumeEnabled;
+  const rows=[['Source','Symbol','Bid','Ask','Spread USD','Last price USD','Volume shares',...(avg?['Average daily volume (20 sessions)']:[]),'Quote received UTC','Latest fill UTC',...(risk?['Maximum current risk USD']:[])],
+    ...r.rows.map(q=>[mode,q.symbol,q.bid,q.ask,q.spread,q.price,q.volume,...(avg?[q.avgVolume]:[]),new Date(q.received).toISOString(),state.history.last?new Date(state.history.last).toISOString():'',
+      ...(risk?[q.riskCents/100]:[])])];
+  const url=URL.createObjectURL(new Blob([rows.map(row=>row.join(',')).join('\r\n')],{type:'text/csv'}));
+  const a=el('a');a.href=url;a.download='wash-watchlist-'+profile+'-'+mode+'-'+new Date(r.received).toISOString().slice(0,10)+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+});
+$('appCallback').textContent='http://localhost:'+location.port+' · requires registration';
+const callbackPreference=preference('callbackPort');
+if([...$('callbackPort').options].some(o=>o.value===callbackPreference))$('callbackPort').value=callbackPreference;
+let clearSummary=null;
+$('sources').onclick=()=>{
+  $('dialogError').textContent='';
+  $('clearHelp').textContent=mode==='live'?'Remove imported and synced records from '+profileName+'’s live ledger.':'Switch to Live market to manage '+profileName+'’s trading records.';
+  $('reviewClear').textContent='Clear '+profileName+'’s records…';
+  $('reviewClear').disabled=mode!=='live' || !state || !state.history.accounts;
+  $('sourceDialog').showModal();
+};
+$('reviewClear').onclick=async()=>{
+  $('reviewClear').disabled=true;
+  try{
+    const summary=await request('recordsummary','live');
+    if(!$('sourceDialog').open || summary.profile!==profile)return;
+    clearSummary=summary;
+    $('clearTitle').textContent='Clear '+profileName+'’s trading records?';
+    $('clearSummary').textContent=summary.fills.toLocaleString()+' fills across '+summary.accounts.length+' accounts in '+profileName+'’s live ledger. '+summary.accounts.join(' / ');
+    $('confirmClear').textContent='Clear '+profileName+'’s records';
+    $('clearError').textContent='';$('clearDialog').showModal();
+  }catch(e){$('dialogError').textContent=e.message;}
+  finally{$('reviewClear').disabled=false;}
+};
+$('cancelClear').onclick=()=>$('clearDialog').close();
+$('clearDialog').addEventListener('close',()=>{clearSummary=null;});
+$('confirmClear').onclick=async()=>{
+  if(!clearSummary || clearSummary.profile!==profile)return;
+  $('confirmClear').disabled=$('cancelClear').disabled=true;
+  try{
+    await request('clearrecords','live',{confirmProfile:profile,version:clearSummary.version});
+    location.reload();
+  }catch(e){$('clearError').textContent=e.message;}
+  finally{$('confirmClear').disabled=$('cancelClear').disabled=false;}
+};
+$('brokerSetup').onclick=()=>{
+  if(mode==='live')$('sources').click();
+  else{$('mode').value='live';$('mode').dispatchEvent(new Event('change'));}
+};
+$('manageSync').onclick=()=>{$('sourceDialog').close();location.hash='import';};
+$('closeDialog').onclick=()=>$('sourceDialog').close();
+$('sourceDialog').addEventListener('close',clearCredentialFields);
+function setConnecting(active){
+  $('connectBtn').disabled=$('quickConnect').disabled=active;
+  $('quickConnect').textContent=active?'Connecting…':'Connect TradeStation';
+}
+async function startSignIn(credentials){
+  if($('connectBtn').disabled)return;
+  setConnecting(true);
+  $('dialogError').textContent='';
+  try{
+    const callbackPort=$('callbackPort').value;
+    localStorage.setItem('wash.'+profile+'.callbackPort',callbackPort);
+    const {url}=await request('connect',mode,{...credentials,callbackPort,readAccount:$('readAccount').checked});
+    sessionStorage.setItem(returnKey,route());
+    clearCredentialFields();location.assign(url);
+  }catch(err){
+    setConnecting(false);
+    if(!$('sourceDialog').open)$('sources').click();
+    $('dialogError').textContent=err.message;
+  }
+}
+$('connectForm').onsubmit=e=>{e.preventDefault();void startSignIn(enteredCredentials());};
+$('quickConnect').onclick=()=>{
+  if(state?.hasKeys){void startSignIn({});return;}
+  $('sources').click();
+  $('client').focus();
+};
+window.addEventListener('pageshow',e=>{if(e.persisted){setConnecting(false);void checkSession();}});
+for(const id of ['disconnect','forget'])$(id).onclick=async()=>{
+  try{apply(await request('disconnect',mode,{forget:id==='forget'}));clearCredentialFields();$('dialogError').textContent=id==='forget'?'Saved credentials removed for '+profileName+'.':'Connection closed.';}
+  catch(e){$('dialogError').textContent=e.message;}
+};
+wireRecords(()=>mode,async data=>{++modeVersion;setMode('live');apply(data);location.hash='analysis';});
+window.addEventListener('hashchange',safe(navigate));
+await safe(async()=>{apply(await request('state',mode));await navigate();})();
