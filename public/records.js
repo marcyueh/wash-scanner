@@ -330,7 +330,7 @@ export function importLog(history) {
   table($('importLog'),['Statement','Account','Imported (ET)','Stock / ETF executions','Executions reconciled','Earlier cash fills','Symbols'],
     history.imports.map(i=>[i.name,i.accountLabel,stamp(i.at),i.fills,i.reconciled,i.recovered??'—',i.symbols]),'No statements imported into the live workspace yet.');
 }
-export function wireRecords(getMode,onImport) {
+export function wireRecords(getMode,onImport,onPreviewChange) {
   $('tradeRows').onclick=safe(async e=>{
     const key=e.target.closest('button[data-sort]')?.dataset.sort;
     if(!key)return;
@@ -347,7 +347,7 @@ export function wireRecords(getMode,onImport) {
   $('tradeFilter').onreset=()=>{delete $('tradeSymbol').dataset.exact;search();};$('tradeFilter').onsubmit=e=>e.preventDefault();
   let file=null, preview=null, version=0, committing=false;
   function reset() {
-    ++version;preview=null;$('commitBar').hidden=true;$('parseStatus').textContent=file?'Ready to parse':'Awaiting file';
+    ++version;preview=null;$('commitBar').hidden=true;onPreviewChange();$('parseStatus').textContent=file?'Ready to parse':'Awaiting file';
     $('parseBody').replaceChildren(el('p','Check fill counts, cash matches and overlapping records here before importing.','hint'));
     $('fileLabel').textContent=file?.name || 'Choose a CSV or drop it here';
     $('parseBtn').disabled=!file;
@@ -390,7 +390,7 @@ export function wireRecords(getMode,onImport) {
       if(r.sample.length){out.append(el('h3','Latest parsed fills'));const wrap=el('div',null,'table-wrap');out.append(wrap);
         table(wrap,['Symbol','Side','Shares','Price',r.daily?'Gross amount':'Net cash'],r.sample.map(f=>[f.symbol,f.action??(f.qty>0?'Buy':'Sell'),Math.abs(f.qty),price(f.price),money(r.daily?f.grossCents:f.cents)]),'');}
       $('parseStatus').textContent=issues.length || r.audit.pairs.some(p=>p.uncertain) || r.audit.cash.some(c=>c.variance || c.unmatched)?'Review flagged symbols':'Ready to import';
-      $('commitBar').hidden=false;
+      $('commitBar').hidden=false;onPreviewChange();
     }catch(err){if(attempt===version){$('parseStatus').textContent='Parsing failed';$('parseBody').replaceChildren(el('p',err.message,'negative'));}}
     finally{if(attempt===version)$('parseBtn').disabled=false;}
   }

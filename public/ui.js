@@ -1,7 +1,9 @@
 export const $ = id => document.getElementById(id);
 const selected = new URLSearchParams(location.search).get('profile') ?? localStorage.getItem('wash.profile');
 export const profile = selected === 'joe' ? 'joe' : 'marc';
-export const profileName = profile === 'joe' ? 'Joe' : 'Marc';
+export function profileName(id = profile) {
+  return localStorage.getItem('wash.' + id + '.displayName') || (id === 'joe' ? 'Joe' : 'Marc');
+}
 export function preference(key) {
   return localStorage.getItem('wash.'+profile+'.'+key) ?? (profile==='marc' ? localStorage.getItem('wash.'+key) : null);
 }
@@ -59,7 +61,7 @@ export function wireWatchlists(currentMode,currentResult){
     lists=new Map(items);
     $('savedCount').textContent='('+lists.size+')';
     $('savedEmpty').hidden=!!lists.size;
-    $('savedEmpty').textContent='No saved '+(currentMode()==='sample'?'sample':'live')+' watchlists for '+profileName+' in this browser.';
+    $('savedEmpty').textContent='No saved '+(currentMode()==='sample'?'sample':'live')+' watchlists for '+profileName()+' in this browser.';
     $('savedControls').hidden=!lists.size;
     $('savedList').replaceChildren(...items.map(([key,item])=>new Option(item.name+' · '+stamp(item.savedAt)+' ET',key)));
     if(lists.has(selected))$('savedList').value=selected;
@@ -90,7 +92,7 @@ export function wireWatchlists(currentMode,currentResult){
   function openNameDialog(action,name){
     $('saveListHeading').textContent=action+' watchlist';
     $('submitList').textContent=action;
-    $('saveListInfo').textContent=draft.symbols.length+' matching symbols · '+profileName+' · '+(currentMode()==='live'?'Live market':'Sample data');
+    $('saveListInfo').textContent=draft.symbols.length+' matching symbols · '+profileName()+' · '+(currentMode()==='live'?'Live market':'Sample data');
     $('listName').value=name;
     $('listError').textContent='';
     $('saveListDialog').showModal();
@@ -127,7 +129,7 @@ export function wireWatchlists(currentMode,currentResult){
     const key=$('savedList').value,list=lists.get(key);
     if(!list)return;
     deleteTarget={key,list};
-    $('deleteListInfo').textContent='Remove “'+list.name+'” ('+list.symbols.length+' symbols) from '+profileName+'’s saved '+(currentMode()==='live'?'live':'sample')+' watchlists?';
+    $('deleteListInfo').textContent='Remove “'+list.name+'” ('+list.symbols.length+' symbols) from '+profileName()+'’s saved '+(currentMode()==='live'?'live':'sample')+' watchlists?';
     deleteDialog.showModal();
   };
   $('cancelDeleteList').onclick=()=>deleteDialog.close();

@@ -5,8 +5,18 @@
 <aside class="rail"><a class="brand" href="#scanner" aria-label="Wash Scanner home"><span class="mark"><i></i><i></i><i></i></span>Wash Scanner</a>
 <nav aria-label="Workspace"><a href="#scanner"><i aria-hidden="true">&#xE9D9;</i>Symbol scanner</a><a href="#analysis"><i aria-hidden="true">&#xE9EC;</i>Wash-sale analysis</a><a href="#history"><i aria-hidden="true">&#xE81C;</i>Trade history</a><a href="#import"><i aria-hidden="true">&#xE8B5;</i>Statement import</a></nav>
 <div class="rail-bottom"><button id="refreshWindows" disabled title="Recalculate wash-sale windows and scanner eligibility from saved trades"><i aria-hidden="true">&#xE72C;</i> Refresh windows</button><div class="local"><b></b>Local workspace</div></div></aside>
-<div class="desk"><header><span id="breadcrumb">Trading workspace</span><div class="top-actions"><span id="sessionStatus" class="session-status" role="status">TradeStation · Checking</span><button type="button" class="primary compact" id="quickConnect" hidden>Connect TradeStation</button><label class="source">Profile<select id="profile"><option value="marc">Marc</option><option value="joe">Joe</option></select></label><label class="source"><select id="mode" aria-label="Data source"><option value="sample">Sample data</option><option value="live">Live market</option></select></label><button type="button" class="outline compact" id="sources">Settings</button><a class="outline compact" href="#import">Import CSV</a></div></header>
+<div class="desk"><header><span id="breadcrumb">Trading workspace</span>
+<div class="top-actions"><span id="sessionStatus" class="session-status" role="status">TradeStation · Checking</span>
+<button type="button" class="primary" id="quickConnect" hidden>Connect TradeStation</button>
+<div class="workspace-selectors">
+<label class="source"><span>Profile</span><select id="profile"><option value="marc">Marc</option><option value="joe">Joe</option></select></label>
+<label class="source"><span>Data source</span><select id="mode"><option value="sample">Sample data</option><option value="live">Live market</option></select></label>
+</div>
+<button type="button" class="settings-button" id="sources" aria-haspopup="dialog" aria-controls="sourceDialog"><span aria-hidden="true">&#x2699;&#xFE0E;</span>Settings</button>
+</div></header>
 <main><div id="alert" role="status" hidden></div>
+<aside id="tutorialStep" class="tutorial-step" aria-labelledby="tutorialTitle" hidden>
+<div aria-live="polite"><h2 id="tutorialTitle" tabindex="-1"></h2><p id="tutorialText"></p></div><button class="outline" id="skipStep" type="button">Skip guide</button></aside>
 <section id="scanner"><div class="heading"><div><h1>Symbol scanner</h1><p>Filter symbols by spread, trading volume, price, and trade history.</p></div><div class="asof" id="fillStatus"></div></div>
 <div class="panel criteria"><div class="panel-title"><h2>Scan criteria</h2></div><form id="filters"><fieldset id="eligibility"><label>Symbols to include<select id="universe"><option value="new">New symbols only</option><option value="noLoss">New + previously traded without a taxable loss</option><option value="risk">New + previously traded within risk limit</option><option value="roth">Roth mode · screen both buy and sell</option></select></label><label id="riskLabel" hidden>Maximum current loss at risk per symbol ($)<input id="riskLimit" type="number" min="0" max="1000000000" step="0.01" value="0" required disabled></label></fieldset><div id="scanRanges"></div><div class="criteria-actions"><span class="hint" id="criteriaStatus" role="status"></span><button class="primary" id="run" disabled>Scan watchlist</button></div></form>
 <details><summary>Skipped symbols <span id="skipCount"></span></summary><form id="skipForm" class="toolbar"><label>Symbol<input id="skipSymbol" placeholder="Ticker" required></label><button class="outline">Skip symbol</button></form><div class="skip-list" id="skippedSymbols"></div></details></div>
@@ -46,7 +56,14 @@
 <p class="hint">Daily activity uses Filled Orders. For confirmed fees and wash-sale amounts, include Cash Balance in an overlapping Account Statement.</p><button class="primary" id="parseBtn">Parse CSV</button></form></div>
 <div class="panel"><div class="panel-title"><h2>Parsing results</h2><span class="pill neutral" id="parseStatus">Awaiting file</span></div><div id="parseBody" class="pad"><p class="hint">Check fill counts, cash matches and overlapping records here before importing.</p></div><div id="commitBar" class="commit" hidden><button class="primary" id="importBtn">Import into live ledger</button></div></div></div>
 <div class="panel"><div class="panel-title"><div><h2>Import log</h2><p>Statements saved to the live workspace</p></div></div><div class="table-wrap" id="importLog"></div></div></section>
-</main></div>
+</main>
+<footer class="workspace-notice" aria-label="Application information">
+<p><strong>Wash Scanner v1.0.0</strong></p>
+<p>For reference only. Verify estimates against your broker records before trading or filing taxes.</p>
+<details><summary>Legal disclaimer</summary>
+<p>Wash Scanner is for reference only. Its watchlists, clearance dates and loss amounts are estimates based on the records you supply. Missing trades, unposted fees or activity in another account can change a result. A symbol appearing on a watchlist does not guarantee that trading it will avoid a wash sale.</p>
+<p>The app does not provide investment, tax or legal advice. Verify results against your broker statements and consult a qualified tax professional before relying on them for a filing. You are responsible for your trading and filing decisions. To the extent permitted by law, the authors and contributors disclaim liability for losses, penalties or other damages arising from use of the app or reliance on its results.</p>
+</details></footer></div>
 <dialog id="fillDialog" aria-labelledby="fillTitle">
 <div class="panel-title"><div><h2 id="fillTitle">Matched fills</h2><p id="fillSummary"></p></div><form method="dialog"><button class="outline" autofocus>Close</button></form></div>
 <h3 class="match-heading">Opening fills matched by FIFO</h3><div class="table-wrap" id="openingRows"></div>
@@ -63,9 +80,17 @@
 <div id="pendingRows" class="table-wrap"></div>
 <p class="note">The app estimates short-cover settlement using T+1 for trades from May 28, 2024. A sale within 30 days before or after that date can match a taxable short loss. The IRS ruling on permanent IRA losses addresses an IRA purchase. These sales are already paired. Their tax treatment is pending, and their total is reported separately from permanent IRA loss. <a href="https://www.irs.gov/publications/p550" target="_blank" rel="noopener">IRS Publication 550</a> · <a href="https://www.irs.gov/pub/irs-drop/rr-08-05.pdf" target="_blank" rel="noopener">Revenue Ruling 2008-5</a></p>
 </dialog>
+<dialog id="welcomeGuide" aria-labelledby="welcomeTitle"><div class="panel-title"><h2 id="welcomeTitle">Your first watchlist</h2></div>
+<div class="pad"><p>Try a scan with fictional trades and quotes, or use your own statement to screen symbols against your trading history.</p>
+<div class="guide-choices"><button type="button" class="primary" id="guideSample">Try sample data</button><button type="button" class="outline" id="guideImport">Guide my first import</button></div>
+<p class="negative" id="guideError" role="alert"></p><button type="button" class="pending-link" id="skipWelcome">Skip tutorial</button></div></dialog>
 <dialog id="sourceDialog" aria-labelledby="settingsTitle"><div class="panel-title"><h2 id="settingsTitle">Settings</h2><button class="outline" id="closeDialog" aria-label="Close">×</button></div><div class="pad">
+<section id="profileNames" class="appearance" aria-labelledby="profilesTitle"><h3 id="profilesTitle">Profiles</h3>
+<form data-profile="marc"><label for="name-marc">Profile 1 <span class="current-profile" hidden>· Current</span></label><div class="actions"><input id="name-marc" name="displayName" maxlength="32" required autocomplete="off"><button type="submit" class="outline" aria-label="Save profile 1 name">Save name</button></div></form>
+<form data-profile="joe"><label for="name-joe">Profile 2 <span class="current-profile" hidden>· Current</span></label><div class="actions"><input id="name-joe" name="displayName" maxlength="32" required autocomplete="off"><button type="submit" class="outline" aria-label="Save profile 2 name">Save name</button></div></form>
+<p class="hint" id="nameStatus" role="status"></p></section>
 <section class="appearance" aria-labelledby="appearanceTitle"><h3 id="appearanceTitle">Appearance</h3><label for="theme">Theme</label><select id="theme"><option value="dark">Dark</option><option value="light">Light</option></select></section>
-<button class="outline" id="manageSync">Manage brokerage sync</button>
+<div class="actions watch-actions"><button type="button" class="outline" id="replayGuide">Open tutorial</button><button class="outline" id="manageSync">Manage brokerage sync</button></div>
 <section id="assumptionsPanel" class="record-settings" hidden><h3>Saved trade assumptions</h3><p class="hint">Expand a symbol to review the original broker records. Times are Eastern.</p><div id="assumptionRows"></div></section>
 <form id="credentialForm">
 <h3>TradeStation API credentials</h3><p id="credentialStatus" class="hint" role="status"></p>

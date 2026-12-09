@@ -61,6 +61,36 @@ initRanges(()=>{
 });
 let updatingSkip=false;
 const route=()=>Object.hasOwn(pages,location.hash.slice(1)) ? location.hash.slice(1) : 'scanner';
+const guideKey='wash.'+profile+'.tutorial';
+const existingWorkspace=preference('mode')!==null;
+const explicitEntry=route()!=='scanner' || new URLSearchParams(location.search).has('mode');
+let guideStep=sessionStorage.getItem(guideKey);
+function setGuideStep(step) {
+  guideStep=step;
+  if(step)sessionStorage.setItem(guideKey,step);
+  else sessionStorage.removeItem(guideKey);
+  renderGuide();
+}
+function renderGuide() {
+  const importing=guideStep==='import' && mode==='live' && route()==='import';
+  const scanning=route()==='scanner' && (guideStep==='sample' && mode==='sample' || guideStep==='live' && mode==='live');
+  $('tutorialStep').hidden=!importing && !scanning;
+  if($('tutorialStep').hidden)return;
+  let title, text;
+  if(importing && $('commitBar').hidden){
+    title='1 of 3 · Parse your statement';
+    text='Export a thinkorswim Account Statement with Account Trade History and Cash Balance. Choose the CSV below, verify the account type and time zone, then select Parse CSV.';
+  }else if(importing){
+    title='2 of 3 · Review and save';
+    text='Check the new and overlapping fills, share pairing, cash and fees. Review any exceptions, then use the import button to save the statement to this profile.';
+  }else{
+    title=guideStep==='sample'?'Try a sample scan':'3 of 3 · Run your live scan';
+    const connection=state?.connected?'':'Connect TradeStation using the button at the top for live quotes. ';
+    text=(guideStep==='sample'?'The fills and quotes are fictional. ':connection)+'Choose your symbol group and spread, price and volume ranges, then select Scan watchlist.';
+  }
+  $('tutorialTitle').textContent=title;
+  $('tutorialText').textContent=text;
+}
 function setMode(value) {
   mode=value;$('mode').value=value;localStorage.setItem('wash.'+profile+'.mode',value);
   refreshLists();
@@ -177,6 +207,7 @@ function apply(data) {
   renderBroker(state.broker);
 }
 function renderConnection(connected){
+  renderGuide();
   const status=$('sessionStatus');
   status.hidden=!connected;
   $('quickConnect').hidden=connected;
@@ -186,10 +217,10 @@ function renderConnection(connected){
   $('connectForm').hidden=connected;
 }
 function renderCredentials(data){
-  $('credentialStatus').textContent=data.remembered?'Credentials saved for '+profileName+'. Connect will use them automatically.':
+  $('credentialStatus').textContent=data.remembered?'Credentials saved for '+profileName()+'. Connect will use them automatically.':
     data.savedKeyLocked?'Windows could not unlock the previous credentials. Enter both values and save them for this Windows login.':
-    data.hasKeys?'Credentials are available to connect. You can save them for '+profileName+'.':
-    'Save the client ID and secret for '+profileName+' on this Windows account.';
+    data.hasKeys?'Credentials are available to connect. You can save them for '+profileName()+'.':
+    'Save the client ID and secret for '+profileName()+' on this Windows account.';
   $('forget').hidden=!data.remembered;
 }
 function enteredCredentials(){
@@ -214,12 +245,12 @@ let syncing=false;
 function renderBroker(broker){
   if(!broker)return;
   const live=mode==='live',linked=broker.linked;
-  $('brokerStatus').textContent=!live?'Switch to Live market to sync brokerage records for '+profileName+'.':linked?
+  $('brokerStatus').textContent=!live?'Switch to Live market to sync brokerage records for '+profileName()+'.':linked?
     broker.registration+' · Last sync '+stamp(broker.checkedAt)+' ET · History requested from '+broker.since+
     ' · '+broker.review+' review items · '+broker.unsupported+' non-stock orders excluded. '+
     (broker.error?'Sync failed: '+broker.error:broker.busy?'Syncing…':state.connected?'Auto-sync every 5 minutes while connected.':'Reconnect to resume auto-sync.'):
-    broker.access?'Connected. Choose a USD equity account to import its filled stock orders into '+profileName+'’s ledger.':
-    'Connect with Read brokerage records enabled to import filled stock orders into '+profileName+'’s ledger.';
+    broker.access?'Connected. Choose a USD equity account to import its filled stock orders into '+profileName()+'’s ledger.':
+    'Connect with Read brokerage records enabled to import filled stock orders into '+profileName()+'’s ledger.';
   if(live && state.connected && !broker.access)$('brokerStatus').textContent='Disconnect and reconnect with brokerage records enabled to sync orders.';
   if(live && broker.needsFeeBackfill)$('brokerStatus').textContent+=' The next full sync will update routing fees on available historical orders.';
   $('brokerSetup').hidden=live && broker.access;
@@ -301,12 +332,16 @@ async function checkSession(){
 }
 setInterval(checkSession,30000);
 document.addEventListener('visibilitychange',checkSession);
+function renderPageTitle(title) {
+  $('breadcrumb').textContent=profileName()+'  /  '+title;document.title=profileName()+' · '+title+' · Wash Scanner';
+}
 async function navigate() {
   const current=route();
+  renderGuide();
   for(const [key,title] of Object.entries(pages)){
     const active=current===key;$(key).hidden=!active;
     const link=document.querySelector('nav a[href="#'+key+'"]');
-    if(active){link.setAttribute('aria-current','page');$('breadcrumb').textContent=profileName+'  /  '+title;document.title=profileName+' · '+title+' · Wash Scanner';}
+    if(active){link.setAttribute('aria-current','page');renderPageTitle(title);}
     else link.removeAttribute('aria-current');
   }
   if(!state)return;
@@ -328,15 +363,50 @@ $('profile').onchange=()=>{
   location.assign(location.pathname+'?profile='+$('profile').value+location.hash);
 };
 window.addEventListener('pageshow',()=>{$('profile').value=profile;});
-$('importBtn').textContent='Import into '+profileName+'’s live ledger';
-$('importOwner').textContent='Sync TradeStation orders or import a thinkorswim CSV into '+profileName+'’s live ledger.';
-$('mode').onchange=safe(async()=>{
-  const ticket=++modeVersion,target=$('mode').value;
+
+async function changeMode(target){
+  const ticket=++modeVersion;
   let next;
   try {next=await request('state',target);}catch(e){if(ticket===modeVersion)$('mode').value=mode;throw e;}
-  if(ticket!==modeVersion)return;
+  if(ticket!==modeVersion)return false;
   setMode(target);watchTab='matches';message('');apply(next);await navigate();
+  return true;
+}
+$('mode').onchange=safe(async()=>{
+  if(await changeMode($('mode').value))setGuideStep(null);
 });
+const welcome=$('welcomeGuide');
+function openGuide(){
+  $('guideError').textContent='';
+  welcome.showModal();
+}
+function dismissGuide(){
+  localStorage.setItem(guideKey,'seen');
+  setGuideStep(null);
+  welcome.close();
+}
+$('skipWelcome').onclick=dismissGuide;
+welcome.oncancel=event=>{event.preventDefault();dismissGuide();};
+$('skipStep').onclick=()=>setGuideStep(null);
+$('replayGuide').onclick=()=>{$('sourceDialog').close();openGuide();};
+async function startGuide(target){
+  const controls=welcome.querySelectorAll('button');
+  for(const button of controls)button.disabled=true;
+  try{
+    if(target!==mode && !await changeMode(target))return;
+    if(!welcome.open)return;
+    localStorage.setItem(guideKey,'seen');
+    const sample=target==='sample';
+    setGuideStep(sample?'sample':'import');
+    location.hash=sample?'scanner':'import';
+    await navigate();
+    welcome.close();
+    $('tutorialTitle').focus();
+  }catch(error){$('guideError').textContent=error.message;}
+  finally{for(const button of controls)button.disabled=false;}
+}
+$('guideSample').onclick=()=>startGuide('sample');
+$('guideImport').onclick=()=>startGuide('live');
 for(const tab of ['matches','held','rothWindows'])$(tab).onclick=()=>{watchTab=tab;renderScanner();};
 $('filters').onsubmit=safe(async event=>{
   event.preventDefault();
@@ -373,6 +443,10 @@ $('filters').onsubmit=safe(async event=>{
     await saveRanges(mode);
     controller.signal.throwIfAborted();
     apply(await request('scan',mode,payload,{},controller.signal));
+    if(guideStep===mode){
+      setGuideStep(null);
+      message('Scan complete. Matches shows eligible symbols. Held out explains which symbols were excluded. You can save or copy the matches.');
+    }
   }catch(error){
     dirty=!!localStorage.getItem(pendingKey(mode));
     if(!controller.signal.aborted){state.result=null;throw error;}
@@ -425,11 +499,66 @@ $('appCallback').textContent='http://localhost:'+location.port+' · requires reg
 const callbackPreference=preference('callbackPort');
 if([...$('callbackPort').options].some(o=>o.value===callbackPreference))$('callbackPort').value=callbackPreference;
 let clearSummary=null;
+function renderClearSummary(summary) {
+  $('clearTitle').textContent='Clear '+profileName()+'’s trading records?';
+  $('clearSummary').textContent=summary.fills.toLocaleString()+' fills across '+summary.accounts.length+' accounts in '+profileName()+'’s live ledger. '+summary.accounts.join(' / ');
+  $('confirmClear').textContent='Clear '+profileName()+'’s records';
+}
+function renderProfileSettings() {
+  for (const form of $('profileNames').querySelectorAll('form')) {
+    const id=form.dataset.profile, input=form.elements.displayName;
+    const editing=$('sourceDialog').open && input.value!==input.defaultValue;
+    input.defaultValue=profileName(id);
+    if (!editing) input.value=input.defaultValue;
+    form.querySelector('.current-profile').hidden=id!==profile;
+  }
+  $('clearHelp').textContent=mode==='live'?'Remove imported and synced records from '+profileName()+'’s live ledger.':'Switch to Live market to manage '+profileName()+'’s trading records.';
+  $('reviewClear').textContent='Clear '+profileName()+'’s records…';
+}
+function renderProfileNames() {
+  for (const option of $('profile').options) option.textContent=profileName(option.value);
+  renderProfileSettings();
+  renderPageTitle(pages[route()]);
+  $('importBtn').textContent='Import into '+profileName()+'’s live ledger';
+  $('importOwner').textContent='Sync TradeStation orders or import a thinkorswim CSV into '+profileName()+'’s live ledger.';
+  if (state) {
+    renderCredentials(state);
+    if (!syncing) renderBroker(state.broker);
+  }
+  if (clearSummary) renderClearSummary(clearSummary);
+  refreshLists();
+}
+$('profileNames').onsubmit=event=>{
+  event.preventDefault();
+  const form=event.target, id=form.dataset.profile, input=form.elements.displayName;
+  const name=input.value.trim();
+  const other=id==='marc'?'joe':'marc';
+  if (!name || name.toLowerCase()===profileName(other).toLowerCase()) {
+    $('nameStatus').textContent=name?'Choose a different name for each profile.':'Enter a profile name.';
+    input.focus();
+    return;
+  }
+  try {
+    localStorage.setItem('wash.'+id+'.displayName',name);
+  } catch {
+    $('nameStatus').textContent='Could not save the profile name in this browser.';
+    return;
+  }
+  input.defaultValue=input.value=name;
+  renderProfileNames();
+  $('nameStatus').textContent='Saved profile name: '+name+'.';
+};
+renderProfileNames();
+window.addEventListener('storage',event=>{
+  if (event.storageArea===localStorage && [null,'wash.marc.displayName','wash.joe.displayName'].includes(event.key)) renderProfileNames();
+});
+window.addEventListener('pageshow',event=>{if(event.persisted)renderProfileNames();});
 $('sources').onclick=()=>{
   $('dialogError').textContent='';
-  $('clearHelp').textContent=mode==='live'?'Remove imported and synced records from '+profileName+'’s live ledger.':'Switch to Live market to manage '+profileName+'’s trading records.';
-  $('reviewClear').textContent='Clear '+profileName+'’s records…';
+  renderProfileSettings();
+  $('nameStatus').textContent='';
   $('reviewClear').disabled=mode!=='live' || !state || !state.history.accounts;
+  $('replayGuide').disabled=busy || $('profile').disabled;
   $('sourceDialog').showModal();
 };
 $('reviewClear').onclick=async()=>{
@@ -438,9 +567,7 @@ $('reviewClear').onclick=async()=>{
     const summary=await request('recordsummary','live');
     if(!$('sourceDialog').open || summary.profile!==profile)return;
     clearSummary=summary;
-    $('clearTitle').textContent='Clear '+profileName+'’s trading records?';
-    $('clearSummary').textContent=summary.fills.toLocaleString()+' fills across '+summary.accounts.length+' accounts in '+profileName+'’s live ledger. '+summary.accounts.join(' / ');
-    $('confirmClear').textContent='Clear '+profileName+'’s records';
+    renderClearSummary(summary);
     $('clearError').textContent='';$('clearDialog').showModal();
   }catch(e){$('dialogError').textContent=e.message;}
   finally{$('reviewClear').disabled=false;}
@@ -491,9 +618,17 @@ $('quickConnect').onclick=()=>{
 };
 window.addEventListener('pageshow',e=>{if(e.persisted){setConnecting(false);void checkSession();}});
 for(const id of ['disconnect','forget'])$(id).onclick=async()=>{
-  try{apply(await request('disconnect',mode,{forget:id==='forget'}));clearCredentialFields();$('dialogError').textContent=id==='forget'?'Saved credentials removed for '+profileName+'.':'Connection closed.';}
+  try{apply(await request('disconnect',mode,{forget:id==='forget'}));clearCredentialFields();$('dialogError').textContent=id==='forget'?'Saved credentials removed for '+profileName()+'.':'Connection closed.';}
   catch(e){$('dialogError').textContent=e.message;}
 };
-wireRecords(()=>mode,async data=>{++modeVersion;setMode('live');apply(data);location.hash='analysis';});
+wireRecords(()=>mode,async data=>{
+  ++modeVersion;setMode('live');apply(data);
+  if(guideStep==='import'){
+    setGuideStep('live');location.hash='scanner';
+  }else location.hash='analysis';
+},renderGuide);
 window.addEventListener('hashchange',safe(navigate));
-await safe(async()=>{apply(await request('state',mode));await navigate();})();
+await safe(async()=>{
+  apply(await request('state',mode));await navigate();
+  if(!existingWorkspace && !explicitEntry && !localStorage.getItem(guideKey))openGuide();
+})();
