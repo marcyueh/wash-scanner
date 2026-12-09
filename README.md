@@ -1,5 +1,7 @@
 # Wash Scanner
 
+[![Download for Windows (v1.0.0, x64)](https://img.shields.io/badge/Download_for_Windows-v1.0.0_x64-176342?style=for-the-badge)](https://github.com/marcyueh/wash-scanner/releases/download/v1.0.0/WashScanner-Setup-1.0.0-x64.exe)
+
 Wash Scanner helps active traders build a watchlist for their next trade while managing wash-sale exposure across taxable and Roth IRA accounts. It combines thinkorswim (TOS) statements and synced TradeStation trades to estimate which symbols have losses at risk and when their wash-sale windows clear.
 
 **Live scanning uses the TradeStation market data API.** The scanner uses bid and ask quotes to calculate spreads, checks price and volume, and requests daily bars when the average daily volume filter is enabled. Choose **Connect TradeStation** and enter your own API client ID and client secret to sign in. You can try the scanner with fictional quotes in **Sample data**, or import a thinkorswim statement for wash-sale analysis, without connecting TradeStation.
