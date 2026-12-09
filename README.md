@@ -6,9 +6,17 @@ Wash Scanner helps active traders build a watchlist for their next trade while m
 - **After a trade**, review paired fills, round trips and wash-sale adjustments by symbol. The analysis tracks losses carried into taxable replacement shares, permanent IRA losses and Roth matches whose tax treatment is pending.
 - **When planning a watchlist**, use the calendar to see each symbol’s estimated clearance date based on the records you’ve imported. Save a list or copy its symbols for use in your trading platform.
 
+## Use at your discretion
+
+Wash Scanner is for reference only. Its watchlists, clearance dates and loss amounts are estimates based on the records you supply. Missing trades, unposted fees or activity in another account can change a result. A symbol appearing on a watchlist does not guarantee that trading it will avoid a wash sale.
+
+The app does not provide investment, tax or legal advice. Verify results against your broker statements and consult a qualified tax professional before relying on them for a filing. You are responsible for your trading and filing decisions. To the extent permitted by law, the authors and contributors disclaim liability for losses, penalties or other damages arising from use of the app or reliance on its results.
+
 ## Run locally
 
 Run **Start Wash Scanner.cmd** on Windows with Node.js 22.9 or later. Alternatively run `npm start` and open [Wash Scanner](http://127.0.0.1:8726). The app includes its own scanner, statement parser, credentials and data directory. It runs independently of SpreadDesk and has no npm dependencies.
+
+Dark mode is the default. In **Settings → Appearance → Theme**, choose **Light** to use the original colors. The app remembers your choice for each profile in this browser.
 
 ## First scan
 

@@ -3,6 +3,25 @@ import {showAnalysis,showTrades,importLog,wireRecords} from './records.js';
 import {initRanges,rangeValues,showRanges} from './scan-ranges.js';
 import {amountText,clearingDates} from './calendar.js';
 
+const themeKey = 'wash.' + profile + '.theme';
+function applyTheme(value) {
+  const theme = value === 'light' ? 'light' : 'dark';
+  document.documentElement.dataset.theme = theme;
+  $('theme').value = theme;
+}
+function restoreTheme() {
+  applyTheme(localStorage.getItem(themeKey));
+}
+restoreTheme();
+$('theme').addEventListener('change', event => {
+  applyTheme(event.target.value);
+  localStorage.setItem(themeKey, event.target.value);
+});
+window.addEventListener('storage', event => {
+  if (event.storageArea === localStorage && (event.key === themeKey || event.key === null)) restoreTheme();
+});
+window.addEventListener('pageshow', restoreTheme);
+
 const pages={scanner:'Symbol scanner',analysis:'Wash-sale analysis',history:'Trade history',import:'Statement import'};
 let mode=new URLSearchParams(location.search).get('mode') || preference('mode') || 'live';
 if(mode!=='live')mode='sample';
