@@ -414,7 +414,7 @@ const server = http.createServer(async (req,res) => {
     if (!directories.has(profile)) return json(res,400,{error:'Choose Marc or Joe.'});
     if (scoped) url.pathname = '/api/'+scoped[2];
     if (req.method === 'GET') {
-      if (url.pathname === '/api/health') return json(res,200,{app:'wash-scanner'});
+      if (url.pathname === '/api/health') return json(res,200,{app:'wash-scanner',instance:process.env.WASH_INSTANCE});
       const asset = assets.get(url.pathname);
       if (asset) {
         const content = await readFile(join(root,'public',asset[0]));

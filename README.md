@@ -14,7 +14,17 @@ Wash Scanner is for reference only. Its watchlists, clearance dates and loss amo
 
 The app does not provide investment, tax or legal advice. Verify results against your broker statements and consult a qualified tax professional before relying on them for a filing. You are responsible for your trading and filing decisions. To the extent permitted by law, the authors and contributors disclaim liability for losses, penalties or other damages arising from use of the app or reliance on its results.
 
-## Run locally
+## Install on Windows
+
+For 64-bit Windows, download **WashScanner-Setup-1.0.0-x64.exe** and its SHA-256 checksum from the [v1.0.0 release](https://github.com/marcyueh/wash-scanner/releases/tag/v1.0.0). This installer is unsigned and Windows may show an unknown-publisher warning. Compare the result of `Get-FileHash .\WashScanner-Setup-1.0.0-x64.exe -Algorithm SHA256` with the published checksum.
+
+Run setup under your own Windows account. It includes Node.js 24.24.0 and adds **Wash Scanner** to Start. The scanner opens your default browser at `http://127.0.0.1:8726`. Keep its server window open while using it. Close that window before installing updates, then reconnect TradeStation after restarting.
+
+**Moving from a ZIP or source copy?** Close its server first. On the **Existing workspace** page, choose the old application folder containing `.local`. Setup copies and verifies both profiles, their settings, trade history, and saved credentials before activating the new data folder. For a fresh installation leave the field blank. Setup never merges into an existing installed ledger. Windows-protected credentials require the same Windows account. Watchlists, profile names, and theme preferences stay in the same browser profile at the same address. If the launcher opens a different browser, open that address in your original browser.
+
+Installed records live in `%LOCALAPPDATA%\WashScanner\Data`, separately from the application files. Installing updates or uninstalling the app preserves this folder. Each user supplies their own TradeStation credentials.
+
+## Run from source
 
 Run **Start Wash Scanner.cmd** on Windows with Node.js 22.9 or later. Alternatively run `npm start` and open [Wash Scanner](http://127.0.0.1:8726). The app includes its own scanner, statement parser and local data directory. It runs independently of SpreadDesk and has no npm dependencies.
 
@@ -79,7 +89,7 @@ In **Wash-sale analysis**, **Permanent IRA loss** shows losses matched to IRA bu
 
 ## Local storage and tests
 
-Normalized fills, hashed account identifiers, import filenames and scan criteria are stored in this project’s `.local` folder. Raw CSV files are read during import. Sample fills and quotes are kept separate from imported records. The loopback service requests market-data access and has no order execution endpoints.
+Normalized fills, hashed account identifiers, import filenames and scan criteria are stored in the installed data folder or, when running from source, this project’s `.local` folder. Raw CSV files are read during import. Sample fills and quotes are kept separate from imported records. The loopback service requests market-data access and has no order execution endpoints.
 
 Marc continues to use the original files directly under `.local`, including any saved TradeStation key or credentials configured in the app’s `.env`. Joe’s files and saved key are stored under `.local/joe`.
 
