@@ -45,22 +45,22 @@ nav a[aria-current=page] {background:#305543;color:#e1fbd9;box-shadow:inset 3px 
 .desk {margin-left:207px}
 header {height:73px;background:var(--surface);border-bottom:1px solid var(--edge);display:flex;align-items:center;justify-content:space-between;gap:10px;padding-inline:clamp(16px,3.4vw,52px)}
 #breadcrumb {font-size:13px;font-weight:580;color:var(--muted)}.top-actions,.actions,.range {display:flex;align-items:center;gap:9px}
-.top-actions {flex-shrink:0}
-.workspace-selectors {display:flex;align-items:center;border:1px solid var(--edge);border-radius:12px;background:var(--paper)}
-.workspace-selectors .source {position:relative;display:block;min-width:0;border-radius:11px}
-.workspace-selectors .source + .source::before {content:"";position:absolute;left:0;top:9px;bottom:9px;border-left:1px solid var(--edge);pointer-events:none}
-.workspace-selectors .source > span {position:absolute;left:12px;top:4px;color:var(--muted);font-size:10px;font-weight:600;pointer-events:none}
-.workspace-selectors select {appearance:none;min-width:6.5em;max-width:13em;min-height:42px;margin:0;padding:17px 30px 4px 12px;background:transparent;border:0;border-radius:inherit;color:var(--ink);font-size:13px;font-weight:600;text-overflow:ellipsis}
-.workspace-selectors option {color:var(--ink);background:var(--surface)}
-.workspace-selectors .source::after {content:"";position:absolute;right:12px;top:17px;width:6px;height:6px;border:solid var(--muted);border-width:0 1.5px 1.5px 0;transform:rotate(45deg);pointer-events:none}
-.workspace-selectors .source:hover {background:var(--mint)}
-.top-actions #quickConnect,.settings-button {min-height:38px;border-radius:999px;padding:8px 14px}
-.settings-button {display:inline-flex;align-items:center;gap:7px;border:1px solid var(--edge);background:transparent;color:var(--ink);font-size:13px;font-weight:600}
-.settings-button span {font:18px/1 "Segoe UI Symbol",sans-serif}
-.settings-button:hover {background:var(--paper);border-color:var(--muted)}
-.session-status {display:inline-flex;align-items:center;gap:6px;border-radius:20px;padding:4px 10px;font-size:12px;font-weight:600;color:var(--muted);white-space:nowrap}
+.top-actions {flex-shrink:0;gap:16px}
+.workspace-tools {display:inline-flex;align-items:stretch;max-width:100%;border:1px solid var(--edge);border-radius:7px;background:var(--paper)}
+.tool-icon {font:16px/1 "Segoe Fluent Icons","Segoe MDL2 Assets",sans-serif;color:var(--muted);pointer-events:none}
+.profile-control {position:relative;display:flex;min-width:0}
+.profile-control .tool-icon {position:absolute;left:12px;top:50%;transform:translateY(-50%)}
+.profile-control::after {content:"";position:absolute;right:13px;top:calc(50% - 4px);width:6px;height:6px;border:solid var(--muted);border-width:0 1.5px 1.5px 0;transform:rotate(45deg);pointer-events:none}
+.profile-control select,.workspace-tools .settings-button {height:36px;margin:0;border:0;background:transparent;color:var(--ink);font-size:13px;line-height:1.25;font-weight:600}
+.profile-control select {appearance:none;width:auto;min-width:6.5rem;max-width:clamp(8rem,25vw,17rem);padding:0 30px 0 36px;text-overflow:ellipsis;border-radius:6px 0 0 6px}
+.profile-control option {color:var(--ink);background:var(--surface)}
+.workspace-tools .settings-button {display:inline-flex;align-items:center;gap:8px;padding:0 12px;border-left:1px solid var(--edge);border-radius:0 6px 6px 0}
+.workspace-tools :is(select,button):hover:enabled {background:var(--mint)}
+.profile-control:has(select:hover:enabled) .tool-icon {color:var(--ink)}
+.top-actions #quickConnect {min-height:38px;border-radius:7px;padding:8px 12px}
+.session-status {display:inline-flex;align-items:center;gap:7px;font-size:12px;font-weight:600;color:var(--muted);white-space:nowrap}
 .session-status::before {content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
-.session-status.connected {background:var(--mint);color:var(--green);box-shadow:inset 0 0 0 1px light-dark(#b6d8c2, #476c56)}
+.session-status.connected {color:var(--green)}
 .watch-actions {flex-wrap:wrap}
 .saved-lists {border-top:1px solid var(--edge);padding:12px 20px}
 .saved-lists summary {font-size:13px;font-weight:600}
@@ -87,12 +87,8 @@ header {height:73px;background:var(--surface);border-bottom:1px solid var(--edge
 #credentialForm {display:grid;gap:9px;margin:14px 0;padding-bottom:14px;border-bottom:1px solid var(--edge)}
 @media(max-width:620px){
   header #breadcrumb {display:none}
-  header .top-actions {display:grid;width:100%;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center}
-  .top-actions :is(.session-status,#quickConnect) {grid-area:1/1;justify-self:start}
-  .top-actions .settings-button {grid-area:1/2}
-  .workspace-selectors {grid-area:2/1/3/3}
-  .workspace-selectors .source {flex:1}
-  .workspace-selectors select {max-width:none}
+  header .top-actions {width:100%;justify-content:space-between;gap:6px 12px}
+  .workspace-tools {margin-left:auto}
 }
 main {max-width:1740px;margin:auto;padding:28px clamp(16px,3.4vw,52px) 42px}
 .heading,.panel-title,.pager {display:flex;justify-content:space-between;align-items:center;gap:14px}

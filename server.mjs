@@ -11,7 +11,7 @@ import { workspaceKeys, saveKeys, forgetKeys } from './credential-store.mjs';
 import { saveJson } from './storage.mjs';
 import { canonical, emptyHistory, mergeStatement, parseStatement, shiftDate, tradeDate } from './statement.mjs';
 import { accountLabel, analysis, parseReport, tradePage } from './reporting.mjs';
-import { buildLedger, criteria, defaults, watchlist, withinQuoteRanges } from './wash.mjs';
+import { buildLedger, calendarRiskChanges, criteria, defaults, watchlist, withinQuoteRanges } from './wash.mjs';
 import { sampleHistory, sampleQuotes } from './sample.mjs';
 import { brokerAccounts, orderUpdates, mergeOrders } from './brokerage.mjs';
 
@@ -26,6 +26,7 @@ const sampleMarket = sampleQuotes(sampleTime);
 const assets = new Map([['/',['index.html','text/html']],['/app.js',['app.js','text/javascript']],['/style.css',['style.css','text/css']]]);
 for (const file of ['ui.js','records.js','calendar.js','scan-ranges.js','import-preview.js']) assets.set('/'+file,[file,'text/javascript']);
 const ledgerCache=new WeakMap();
+const calendarCache=new WeakMap();
 function ledgerFor(h) {
   const cached=ledgerCache.get(h), now=Date.now();
   if (cached && tradeDate(cached.asOf)===tradeDate(now) && !cached.fills.some(f=>f.time>cached.asOf && f.time<=now)) return cached;
@@ -260,6 +261,27 @@ function createWorkspace(profile,dataDir) {
           accounts:Object.keys(history.accounts).map(a=>accountLabel(history,a)),imports:history.imports.length});
       }
       if (url.pathname === '/api/state') return json(res,200,view(mode));
+      if (url.pathname === '/api/calendar') {
+        const h=mode==='live'?history:sample, scope=url.searchParams.get('account') || 'all';
+        const date=url.searchParams.get('date') || '';
+        if(!/^\d{4}-\d{2}-\d{2}$/.test(date))throw Error('Choose a clearance date.');
+        const ledger=ledgerFor(h), key=scope+'|'+date;
+        if(!calendarCache.has(ledger))calendarCache.set(ledger,new Map());
+        const cache=calendarCache.get(ledger);
+        if(cache.has(key))return json(res,200,cache.get(key));
+        const report=analysis(ledger,100,h,scope);
+        const latest=new Map();
+        for(const w of [...report.open,...report.modeledWindows]){
+          if(!latest.has(w.symbol) || latest.get(w.symbol)<w.clearDate)latest.set(w.symbol,w.clearDate);
+        }
+        const symbols=[...latest.keys()].filter(symbol=>latest.get(symbol)===date);
+        if(!symbols.length)return json(res,200,{rows:[]});
+        const anchor=shiftDate(date,-31),today=tradeDate(ledger.asOf);
+        const day=anchor>today?today:anchor;
+        const result={day,rows:calendarRiskChanges(h,ledger,scope,symbols,day)};
+        cache.set(key,result);
+        return json(res,200,result);
+      }
       if (url.pathname === '/api/analysis') {
         const h=mode==='live'?history:sample,scope=url.searchParams.get('account') || 'all';
         return json(res,200,analysis(ledgerFor(h),100,h,scope,mode==='live'?syncStatus().checkedAt:undefined));

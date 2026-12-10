@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {buildLedger,exposure,watchlist,defaults,criteria} from '../wash.mjs';
+import {buildLedger,calendarRiskChanges,exposure,watchlist,defaults,criteria} from '../wash.mjs';
 import {emptyHistory,mergeStatement,parseStatement} from '../statement.mjs';
 import {averageDailyVolume,parseDirectory,readQuote} from '../market.mjs';
 import {analysis,tradePage,parseReport} from '../reporting.mjs';
@@ -31,6 +31,21 @@ function ledger(fills,day,accounts={a:'taxable'}) {
   return buildLedger({...emptyHistory(),accounts,batches:{fills}},date(day)+10000);
 }
 const risk = (l,qty) => exposure(l.symbols.get('ABC'),qty).cents;
+test('clearance breakdown separates earlier exposure, same-day basis recovery and later trades',()=>{
+  const fills=[fill(0,10,10),fill(1,-10,8),fill(2,10,9),fill(2,-10,9.5),fill(3,10,10),fill(4,-10,9)];
+  fills[3].time+=1000;
+  const h={...emptyHistory(),accounts:{a:'taxable'},batches:{fills}};
+  const l=buildLedger(h,date(5));
+  const [row]=calendarRiskChanges(h,l,'all',['ABC'],'2026-01-03');
+  assert.deepEqual([row.prior,row.change,row.laterChange,row.current],
+    [2000,-500,1000,2500].map(n=>({min:n,max:n})));
+  const [first]=calendarRiskChanges(h,l,'all',['ABC'],'2026-01-02');
+  assert.equal(first.prior.min,0);
+  assert.equal(first.change.min,2000);
+  const [roth]=calendarRiskChanges(h,l,'roth',['ABC'],'2026-01-03');
+  assert.equal(roth.current.min,0);
+  assert.equal(roth.change.min,0);
+});
 test('a modeled Roth window retains its clearance date alongside a separate pending match',()=>{
   const state={reasons:new Set(['Overlapping trades']),outcome:{views:{all:{pending:{max:100},lastLongDay:Math.floor(date(0)/86400000)}}}};
   const l={hasTaxableFills:true,symbols:new Map([['ABC',state]])};

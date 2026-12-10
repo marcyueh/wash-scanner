@@ -1,7 +1,7 @@
 import { calculateBasis } from './basis.mjs';
 import { canonical, ledgerFills, tradeDate } from './statement.mjs';
 import { resolveOrderSequence, overnightOutcome } from './order-sequence.mjs';
-import { collectOutcome } from './outcome.mjs';
+import { accountInScope, collectOutcome } from './outcome.mjs';
 import { pairDailyTies } from './daily-pairing.mjs';
 import { applyAssumptions } from './assumptions.mjs';
 
@@ -10,8 +10,13 @@ export const afterWindow = day => new Date((day+31)*86400000).toISOString().slic
 const stateFor = () => ({lots:[], losses:[], matches:[], reasons:new Set(), accounts:new Set(), fillCount:0, permanentCents:0,hadTaxableLoss:false});
 export function buildLedger(history, asOf = Date.now()) {
   const adjusted=applyAssumptions(history,ledgerFills(history));
-  history=adjusted.history;
-  const fills=pairDailyTies(adjusted.fills,history,asOf), verified=new Set(),evidence=new Map(),swaps=new Map();
+  const ledger=replayFills(adjusted.history,adjusted.fills,asOf);
+  ledger.assumptions=adjusted.reviews;
+  return ledger;
+}
+
+function replayFills(history,sourceFills,asOf) {
+  const fills=pairDailyTies(sourceFills,history,asOf), verified=new Set(),evidence=new Map(),swaps=new Map();
   const issues=Map.groupBy(history.issues,i=>i.symbol),cashBlocked=new Set(Object.values(history.pendingCash || {}));
   const broker=history.tradestation?.account;
   if(broker)for(const [symbol,rows] of Map.groupBy(fills,f=>f.symbol)){
@@ -60,8 +65,44 @@ export function buildLedger(history, asOf = Date.now()) {
       for(const reason of result.additionalReasons??[])state.reasons.add(reason);
     }
   }
-  ledger.assumptions=adjusted.reviews;
   return ledger;
+}
+
+// Value all three fill sets on the same date so a window aging out is
+// never reported as a gain or a reduction caused by that day's trading.
+export function calendarRiskChanges(history,ledger,scope,symbols,day) {
+  const selected=new Set(symbols);
+  const adjusted=applyAssumptions(history,ledgerFills(history));
+  const before=[],through=[],onDay=new Set(),later=new Set();
+  for(const fill of adjusted.fills){
+    if(!selected.has(fill.symbol) || fill.time>ledger.asOf)continue;
+    const date=tradeDate(fill.time);
+    if(date<day)before.push(fill);
+    if(date<=day)through.push(fill);
+    if(date===day)onDay.add(fill.symbol);
+    if(date>day)later.add(fill.symbol);
+  }
+  const source={...adjusted.history,issues:adjusted.history.issues.filter(i=>selected.has(i.symbol)),
+    pendingCash:Object.fromEntries(Object.entries(history.pendingCash??{}).filter(([,symbol])=>selected.has(symbol)))};
+  const end=later.size?replayFills(source,through,ledger.asOf):ledger;
+  const start=onDay.size?replayFills(source,before,ledger.asOf):end;
+  function risk(snapshot,symbol){
+    const state=snapshot.symbols.get(symbol);
+    if(state?.reasons.size)return state.outcome?.views[scope]?.risk??null;
+    const cents=(state?.losses??[]).reduce((n,l)=>n+(accountInScope(history,scope,l.account)?l.qty*l.perShare:0),0);
+    return {min:cents,max:cents};
+  }
+  const zero={min:0,max:0};
+  function difference(a,b){
+    return a && b ? {min:b.min-a.max,max:b.max-a.min} : null;
+  }
+  return symbols.map(symbol=>{
+    const current=risk(ledger,symbol);
+    const closing=later.has(symbol)?risk(end,symbol):current;
+    const prior=onDay.has(symbol)?risk(start,symbol):closing;
+    return {symbol,prior,change:onDay.has(symbol)?difference(prior,closing):zero,
+      laterChange:later.has(symbol)?difference(closing,current):zero,current};
+  });
 }
 
 function calculateLedger(history,asOf,fills,verified,proof=false) {

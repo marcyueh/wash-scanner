@@ -373,6 +373,7 @@ async function changeMode(target){
   return true;
 }
 $('mode').onchange=safe(async()=>{
+  if($('sourceDialog').open)$('sourceDialog').close();
   if(await changeMode($('mode').value))setGuideStep(null);
 });
 const welcome=$('welcomeGuide');

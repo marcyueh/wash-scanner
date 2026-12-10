@@ -1,6 +1,6 @@
 # Wash Scanner
 
-[![Download for Windows (v1.0.0, x64)](https://img.shields.io/badge/Download_for_Windows-v1.0.0_x64-176342?style=for-the-badge)](https://github.com/marcyueh/wash-scanner/releases/download/v1.0.0/WashScanner-Setup-1.0.0-x64.exe)
+[![Download for Windows (v1.1.0, x64)](https://img.shields.io/badge/Download_for_Windows-v1.1.0_x64-176342?style=for-the-badge)](https://github.com/marcyueh/wash-scanner/releases/download/v1.1.0/WashScanner-Setup-1.1.0-x64.exe)
 
 Wash Scanner helps active traders build a watchlist for their next trade while managing wash-sale exposure across taxable and Roth IRA accounts. It combines thinkorswim (TOS) statements and synced TradeStation trades to estimate which symbols have losses at risk and when their wash-sale windows clear.
 
@@ -18,7 +18,7 @@ The app does not provide investment, tax or legal advice. Verify results against
 
 ## Install on Windows
 
-For 64-bit Windows, download **WashScanner-Setup-1.0.0-x64.exe** and its SHA-256 checksum from the [v1.0.0 release](https://github.com/marcyueh/wash-scanner/releases/tag/v1.0.0). This installer is unsigned and Windows may show an unknown-publisher warning. Compare the result of `Get-FileHash .\WashScanner-Setup-1.0.0-x64.exe -Algorithm SHA256` with the published checksum.
+For 64-bit Windows, download **WashScanner-Setup-1.1.0-x64.exe** and its SHA-256 checksum from the [v1.1.0 release](https://github.com/marcyueh/wash-scanner/releases/tag/v1.1.0). This installer is unsigned and Windows may show an unknown-publisher warning. Compare the result of `Get-FileHash .\WashScanner-Setup-1.1.0-x64.exe -Algorithm SHA256` with the published checksum.
 
 Run setup under your own Windows account. It includes Node.js 24.24.0 and adds **Wash Scanner** to Start. The scanner opens your default browser at `http://127.0.0.1:8726`. Keep its server window open while using it. Close that window before installing updates, then reconnect TradeStation after restarting.
 
@@ -38,12 +38,12 @@ On your first visit, choose **Try sample data** to run a fictional scan, or **Gu
 
 Choose a profile in the **Profile** selector before importing. The default names are **Marc** and **Joe**. To rename either profile in this browser, open **Settings → Profiles**, edit its name and choose **Save name** beside it. **Current** marks the active workspace. Its records, watchlists and TradeStation connection stay with it. Both live profiles start empty in a fresh copy. Each profile has its own import log, trade history, wash-sale analysis, scanner settings, skip list and TradeStation connection. Import one person’s taxable and Roth statements under that same profile. You can keep the two profiles open in separate tabs. Anyone with access to the local app can switch profiles.
 
-1. Try **Sample data**. Drag the handles or type exact limits for bid–ask spread, trading volume in shares, and last price. Volume starts at 0–3,000,000 and price starts at $0–$1,000. Enter a higher price maximum to extend its slider. Valid edits save automatically for the selected profile and data mode. **Scan watchlist** applies the filters to the sample quotes.
+1. In **Settings → Data source**, choose **Sample data**. Drag the handles or type exact limits for bid–ask spread, trading volume in shares, and last price. Volume starts at 0–3,000,000 and price starts at $0–$1,000. Enter a higher price maximum to extend its slider. Valid edits save automatically for the selected profile and data mode. **Scan watchlist** applies the filters to the sample quotes.
 2. **For wash-sale analysis, export the thinkorswim Account Statement CSV with both Account Trade History and Cash Balance.** Trade History supplies the executions. Cash Balance supplies the posted amounts and fees used to calculate each gain or loss. Include earlier statements if needed to establish opening positions and prior basis adjustments. Open **Statement import** from the menu, select the file, verify its time zone and account type, then click **Parse CSV**. Review the share pairing and cash reconciliation before clicking **Import into live ledger**.
 
    **If you already imported Today’s Trade Activity**, keep it and import the Account Statement for the same account and dates. Today’s Trade Activity provides a preliminary record of fills. It lacks Cash Balance, so it cannot complete the wash-sale calculation on its own. The importer matches overlapping executions and applies the posted cash and fees without counting those shares twice.
 3. Under **Settings**, connect your own TradeStation account. Choose the callback URL registered for your Regular Web App client key. The default is `http://localhost:3001`. The scanner reserves the selected port before opening sign-in. On Windows you can remember the client key using current-user DPAPI. Session tokens stay in memory. You can also supply `TS_CLIENT_ID` and `TS_CLIENT_SECRET` in this app’s local `.env`. [TradeStation authentication](https://api.tradestation.com/docs/fundamentals/authentication/auth-overview/)
-4. Select **Live market**, choose your symbol group and ranges, and press **Scan watchlist**. Enable **Average daily volume** to filter by the mean shares traded over the 20 daily bars before today’s Eastern date. A symbol needs all 20 bars to qualify. The separate **Trading volume** range uses the current quote. Matches appear in descending spread order. Copy the list or export it as CSV.
+4. In **Settings → Data source**, select **Live market**. Then choose your symbol group and ranges, and press **Scan watchlist**. Enable **Average daily volume** to filter by the mean shares traded over the 20 daily bars before today’s Eastern date. A symbol needs all 20 bars to qualify. The separate **Trading volume** range uses the current quote. Matches appear in descending spread order. Copy the list or export it as CSV.
 
 Live mode sweeps the Nasdaq Trader U.S. listing directory and requests TradeStation Level 1 snapshots in batches. It excludes ETFs, test issues and identifiable non-common instruments, and rejects delayed, halted, crossed or incomplete quotes. A spread is the displayed ask less bid. A quote receipt time records when the scanner fetched that batch. Earlier batches can change before the sweep finishes.
 

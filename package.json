@@ -1,7 +1,7 @@
 {
   "name": "wash-scanner",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.1.0",
   "type": "module",
   "engines": { "node": ">=22.9" },
   "scripts": { "start": "node server.mjs", "test": "node --test" }

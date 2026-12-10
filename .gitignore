@@ -1,4 +1,5 @@
 .local/
+/release/
 .env
 .env.*
 *.csv

@@ -19,8 +19,8 @@ export const runtime={
   'LICENSE':'64baf6633cdbe45fcb8c0cabcb9c278b325b1ff1f828b51481d4e4e2b4c8c7c6'
 };
 const hash=b=>createHash('sha256').update(b).digest('hex');
-function build([compiler,nodeDir,outDir]){
-  if(!compiler || !nodeDir || !outDir)throw Error('Usage: node windows/build.mjs <makensis.exe> <official Node 24.24.0 win-x64 folder> <output directory>');
+function build([compiler,nodeDir,...extra]){
+  if(!compiler || !nodeDir || extra.length)throw Error('Usage: node windows/build.mjs <makensis.exe> <official Node 24.24.0 win-x64 folder>. Output is saved in the project release folder.');
   const root=fileURLToPath(new URL('../',import.meta.url));
   const blob=p=>execFileSync('git',['-c','safe.directory='+root.replaceAll('\\','/').replace(/\/$/,''),'show','HEAD:'+p],{cwd:root});
   const stage=mkdtempSync(join(tmpdir(),'wash-build-'));
@@ -34,7 +34,7 @@ function build([compiler,nodeDir,outDir]){
     }
     const version=JSON.parse(readFileSync(join(payload,'package.json'))).version;
     if(!/^\d+\.\d+\.\d+$/.test(version))throw Error('Invalid release version');
-    const output=resolve(outDir,'WashScanner-Setup-'+version+'-x64.exe');mkdirSync(dirname(output),{recursive:true});
+    const output=join(root,'release','WashScanner-Setup-'+version+'-x64.exe');mkdirSync(dirname(output),{recursive:true});
     writeFileSync(join(stage,'setup.nsi'),blob('windows/setup.nsi'));
     const paths=[...files,'node.exe','Node-LICENSE.txt'].map(f=>f.replaceAll('/','\\'));
     writeFileSync(join(stage,'remove.nsh'),paths.map(f=>'Delete "$0\\'+f+'"').join('\r\n')+'\r\nRMDir "$0\\windows"\r\nRMDir "$0\\public"\r\nRMDir "$0"\r\n');

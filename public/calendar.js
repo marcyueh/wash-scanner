@@ -1,4 +1,4 @@
-import {el,money,table,ticker} from './ui.js';
+import {el,money,request,table,ticker} from './ui.js';
 
 const monthLabel=new Intl.DateTimeFormat('en-US',{month:'long',year:'numeric',timeZone:'UTC'});
 const dayLabel=new Intl.DateTimeFormat('en-US',{weekday:'short',month:'short',day:'numeric',year:'numeric',timeZone:'UTC'});
@@ -24,6 +24,43 @@ export function clearingDates(open){
 }
 
 let context,month,selected;
+
+function changeText(range,signed=false){
+  if(!range)return 'Needs review';
+  const format=n=>signed && Math.round(n)>0?'+'+money(n):money(Math.round(n)||0);
+  return Math.round(range.min)===Math.round(range.max)?format(range.min):format(range.min)+' to '+format(range.max);
+}
+
+async function showChanges(panel,state,date){
+  panel.setAttribute('aria-live','polite');
+  panel.textContent='Loading loss breakdown…';
+  try{
+    const {day,rows}=await request('calendar',state.mode,undefined,{account:state.history.scope,date});
+    if(!panel.isConnected)return;
+    if(!rows.length){panel.textContent='The calendar has changed. Refresh the analysis to see the latest records.';return;}
+    const label=dayLabel.format(asDate(day));
+    const later=rows.some(r=>!r.laterChange || Math.round(r.laterChange.min) || Math.round(r.laterChange.max));
+    const caption=el('p','Earlier exposure uses trades before '+label+'. The change shows what trades on '+label+' added or reduced. All columns use the same active wash-sale windows.','calendar-legend');
+    const wrap=el('div',null,'table-wrap');
+    rows.sort((a,b)=>(b.current?.max??0)-(a.current?.max??0) || a.symbol.localeCompare(b.symbol));
+    const fields=['prior','change',...(later?['laterChange']:[]),'current'];
+    const totals=fields.map(key=>{
+      if(rows.some(r=>!r[key]))return 'Needs review';
+      const range=rows.reduce((sum,r)=>({min:sum.min+r[key].min,max:sum.max+r[key].max}),{min:0,max:0});
+      return changeText(range,key==='change' || key==='laterChange');
+    });
+    table(wrap,['Symbol','Earlier exposure',label+' change',...(later?['Later trades']:[]),'Current loss at risk'],
+      [[el('strong','Total'),...totals],...rows.map(r=>[ticker(r.symbol),...fields.map(key=>changeText(r[key],key==='change' || key==='laterChange'))])]);
+    panel.replaceChildren(caption,wrap);
+    if(rows.some(r=>[r.prior,r.change,r.laterChange,r.current].some(v=>v && Math.round(v.min)!==Math.round(v.max))))
+      panel.append(el('p','Ranges reflect possible trade sequences. Change ranges use the outer bounds of the estimates.','calendar-legend'));
+  }catch(error){
+    const retry=el('button','Retry breakdown','outline');
+    retry.type='button';retry.onclick=()=>showChanges(panel,state,date);
+    panel.replaceChildren(el('p','Could not load the loss breakdown. '+error.message),retry);
+  }
+}
+
 export function renderCalendar(target,state,showReview){
   const h=state.history,today=easternDay.format(h.asOf),dates=clearingDates([...h.open,...(h.modeledWindows??[])]);
   const key=[state.profile,state.mode,h.scope,today].join('|');
@@ -76,7 +113,14 @@ export function renderCalendar(target,state,showReview){
     table(wrap,['Symbol','Replacement action','Shares at risk','Loss at risk','Action clears'],
       rows.flatMap(r=>r.windows.map(w=>[ticker(r.symbol),w.action||(w.short?'Sell or short':'Buy'),w.shares??'—',amountText(w.cents,w.maxCents),(w.modeled?'By ':'')+w.clearDate])),
       'No symbols clear on this date.');
-    detail.append(wrap);box.append(stats,bar,legend,grid,detail);target.replaceChildren(box);
+    const panel=el('div');
+    if(rows.length){
+      const actions=el('details');
+      actions.append(el('summary','Replacement actions and shares'),wrap);
+      detail.append(panel,actions);
+    }else detail.append(wrap);
+    box.append(stats,bar,legend,grid,detail);target.replaceChildren(box);
+    if(rows.length)showChanges(panel,state,selected);
   }
   draw();
 }

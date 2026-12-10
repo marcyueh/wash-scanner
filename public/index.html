@@ -8,11 +8,10 @@
 <div class="desk"><header><span id="breadcrumb">Trading workspace</span>
 <div class="top-actions"><span id="sessionStatus" class="session-status" role="status">TradeStation · Checking</span>
 <button type="button" class="primary" id="quickConnect" hidden>Connect TradeStation</button>
-<div class="workspace-selectors">
-<label class="source"><span>Profile</span><select id="profile"><option value="marc">Marc</option><option value="joe">Joe</option></select></label>
-<label class="source"><span>Data source</span><select id="mode"><option value="sample">Sample data</option><option value="live">Live market</option></select></label>
+<div class="workspace-tools" role="group" aria-label="Workspace controls">
+<div class="profile-control"><span class="tool-icon" aria-hidden="true">&#xE77B;</span><select id="profile" aria-label="Profile" title="Switch profile"><option value="marc">Marc</option><option value="joe">Joe</option></select></div>
+<button type="button" class="settings-button" id="sources" aria-haspopup="dialog" aria-controls="sourceDialog"><span class="tool-icon" aria-hidden="true">&#xE713;</span>Settings</button>
 </div>
-<button type="button" class="settings-button" id="sources" aria-haspopup="dialog" aria-controls="sourceDialog"><span aria-hidden="true">&#x2699;&#xFE0E;</span>Settings</button>
 </div></header>
 <main><div id="alert" role="status" hidden></div>
 <aside id="tutorialStep" class="tutorial-step" aria-labelledby="tutorialTitle" hidden>
@@ -58,7 +57,7 @@
 <div class="panel"><div class="panel-title"><div><h2>Import log</h2><p>Statements saved to the live workspace</p></div></div><div class="table-wrap" id="importLog"></div></div></section>
 </main>
 <footer class="workspace-notice" aria-label="Application information">
-<p><strong>Wash Scanner v1.0.0</strong></p>
+<p><strong>Wash Scanner v1.1.0</strong></p>
 <p>For reference only. Verify estimates against your broker records before trading or filing taxes.</p>
 <details><summary>Legal disclaimer</summary>
 <p>Wash Scanner is for reference only. Its watchlists, clearance dates and loss amounts are estimates based on the records you supply. Missing trades, unposted fees or activity in another account can change a result. A symbol appearing on a watchlist does not guarantee that trading it will avoid a wash sale.</p>
@@ -85,6 +84,7 @@
 <div class="guide-choices"><button type="button" class="primary" id="guideSample">Try sample data</button><button type="button" class="outline" id="guideImport">Guide my first import</button></div>
 <p class="negative" id="guideError" role="alert"></p><button type="button" class="pending-link" id="skipWelcome">Skip tutorial</button></div></dialog>
 <dialog id="sourceDialog" aria-labelledby="settingsTitle"><div class="panel-title"><h2 id="settingsTitle">Settings</h2><button class="outline" id="closeDialog" aria-label="Close">×</button></div><div class="pad">
+<div class="appearance"><label for="mode">Data source</label><select id="mode"><option value="sample">Sample data</option><option value="live">Live market</option></select></div>
 <section id="profileNames" class="appearance" aria-labelledby="profilesTitle"><h3 id="profilesTitle">Profiles</h3>
 <form data-profile="marc"><label for="name-marc">Profile 1 <span class="current-profile" hidden>· Current</span></label><div class="actions"><input id="name-marc" name="displayName" maxlength="32" required autocomplete="off"><button type="submit" class="outline" aria-label="Save profile 1 name">Save name</button></div></form>
 <form data-profile="joe"><label for="name-joe">Profile 2 <span class="current-profile" hidden>· Current</span></label><div class="actions"><input id="name-joe" name="displayName" maxlength="32" required autocomplete="off"><button type="submit" class="outline" aria-label="Save profile 2 name">Save name</button></div></form>
