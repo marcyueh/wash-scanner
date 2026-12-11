@@ -107,6 +107,20 @@ label,.criteria form>div>label {display:block;font-weight:600;font-size:12px;col
 input:not([type=checkbox]),select {width:100%;border:1px solid light-dark(#c7d4cb, #627870);border-radius:5px;padding:8px 9px;min-height:35px;background:light-dark(#fcfdfb, #15251f)}
 label>input,label>select,.field {margin-top:5px}
 .criteria .panel-title {border:0;min-height:0;padding-bottom:0}
+.symbol-check {margin-bottom:16px}
+#checkForm,.check-entry {display:flex;align-items:center;gap:10px}
+#checkForm {flex-wrap:wrap;justify-content:space-between;padding:14px 20px}
+#checkForm label {font:inherit;letter-spacing:inherit;color:inherit}
+#checkForm .hint,#checkResult .hint {font-size:12px}
+.check-entry {width:290px;max-width:100%}
+#checkTicker {min-width:0;height:40px;text-transform:uppercase;font:600 14px var(--mono)}
+#checkResult:not(:empty) {padding:12px 20px;border-top:1px solid var(--edge);font-size:13px;line-height:1.7}
+#checkResult strong {margin-right:12px}
+#checkResult .symbol-link {display:block;margin-top:4px}
+#checkResult[data-status="pass"] strong {color:var(--green)}
+#checkResult[data-status="hold"] strong {color:light-dark(#a33027,#ffa69a)}
+#checkResult[data-status="unknown"] strong {color:light-dark(#885607,#f2c47e)}
+@media(max-width:620px){.check-entry{width:100%}#checkForm,#checkResult:not(:empty){padding:13px}}
 #filters {padding:14px 20px 16px}
 #eligibility {display:flex;flex-wrap:wrap;align-items:end;gap:16px;padding:0;margin:0 0 16px;border:0}
 #eligibility select {display:block}
@@ -227,3 +241,7 @@ dialog {width:min(460px,94vw);border:1px solid var(--edge);border-radius:10px;pa
 .workspace-notice {max-width:1740px;margin:auto;padding:16px clamp(16px,3.4vw,52px) 24px;border-top:1px solid var(--edge);color:var(--muted);font-size:13px}
 .workspace-notice summary {width:fit-content;margin-top:6px;color:var(--green);text-decoration:underline;text-underline-offset:3px}
 .workspace-notice details p {max-width:78ch;margin-top:8px}
+
+.report-tools {display:flex;align-items:end;gap:12px;flex-wrap:wrap}
+.report-tools select {display:block;min-width:108px}
+.history-coverage summary {padding:12px 18px;cursor:pointer;font-weight:600}

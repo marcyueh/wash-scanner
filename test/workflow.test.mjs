@@ -20,6 +20,7 @@ test('live workflow joins imported fills to quote batches, reimports and persist
          (options.body.get('client_id')!=='saved-joe' || options.body.get('client_secret')!=='test-secret-for-joe'))
         return Response.json({error:'invalid_client'},{status:401});
       if (url.includes('oauth/token')) return Response.json({access_token:'testing',expires_in:1200});
+      if(url.endsWith('/brokerage/accounts') && existsSync(join(process.env.WASH_DATA_DIR,'orders-failed')))return new Response('',{status:403});
       if(url.endsWith('/brokerage/accounts'))return Response.json({Accounts:[{AccountID:'fixture-1234',AccountType:'Margin',Currency:'USD'}]});
       if(url.includes('/brokerage/accounts/fixture-1234/')){
         const hold=join(process.env.WASH_DATA_DIR,'pause-orders');
@@ -90,6 +91,10 @@ test('live workflow joins imported fills to quote batches, reimports and persist
   assert.deepEqual(refreshed.filters,beforeRefresh.filters);
   assert.equal(refreshed.history.count,beforeRefresh.history.count);
   assert.equal((await state('joe')).hasKeys,false);
+  const noHistory=await post('checksymbol',{symbol:'XYZ'},200,'joe');
+  assert.equal(noHistory.status,'review');
+  assert.match(noHistory.reason,/Import taxable/);
+  for(const symbol of ['','ABC,XYZ','ABC XYZ','../ABC','123',null])await post('checksymbol',{symbol},400);
   assert.equal((await fetch(base+'/api/state?mode=live&profile=jo')).status,400);
   assert.equal((await fetch(base+'/api/profiles/jo/state?mode=live')).status,400);
   assert.equal((await fetch(base+'/api/profiles/joe/state?profile=marc')).status,400);
@@ -104,6 +109,17 @@ test('live workflow joins imported fills to quote batches, reimports and persist
   const stale=await post('import',{csv,name:'session.csv',previewToken:preview.previewToken},409);
   assert.equal(stale.code,'preview_changed');
   assert.equal((await state('marc')).history.imports.length,1);
+  const offline=await post('checksymbol',{symbol:' abc ',filters:{universe:'risk'}});
+  assert.equal(offline.symbol,'ABC');
+  assert.equal(offline.status,'active');
+  assert.equal(Math.round(offline.riskCents),400);
+  assert.equal(offline.buyClearDate,offline.clearDate);
+  assert.equal(offline.sellClearDate,null);
+  assert.match(offline.clearDate,/^\d{4}-\d{2}-\d{2}$/);
+  const sample=await (await fetch(base+'/api/profiles/marc/checksymbol?mode=sample',{method:'POST',
+    headers:{origin:base,'content-type':'application/json'},body:JSON.stringify({symbol:'DALT'})})).json();
+  assert.equal(sample.status,'clear');
+  assert.equal(sample.symbol,'DALT');
   assert.notEqual((await status()).revision,beforeRefresh.broker.revision);
   const repeated=await post('preview',{csv,name:'session.csv'});
   assert.equal(repeated.added,0);assert.equal(repeated.existing,2);
@@ -149,6 +165,9 @@ test('live workflow joins imported fills to quote batches, reimports and persist
   assert.equal(new URL(joeSignIn.headers.get('location')).origin,joeOrigin);
   assert.equal(new URL(joeSignIn.headers.get('location')).searchParams.get('profile'),'joe');
   await writeFile(join(folder,'quotes-failed'),'1');
+  const failedQuote=await post('checksymbol',{symbol:'XYZ'});
+  assert.equal(failedQuote.status,'clear');
+  assert.equal(failedQuote.quote,undefined);
   assert.match((await post('scan',settings,400)).error,/returned no quotes/);
   assert.equal((await state('marc')).result,null);
   await rm(join(folder,'quotes-failed'));
@@ -158,7 +177,22 @@ test('live workflow joins imported fills to quote batches, reimports and persist
   const clear=await post('scan',settings);
   assert.deepEqual(clear.result.rows.map(q=>q.symbol),['XYZ']);
   assert.equal(clear.result.withheld[0].reason,'Previously traded');
+  const match=await post('checksymbol',{symbol:'xyz'});
+  assert.equal(match.status,'clear');
+  assert.equal(match.riskCents,0);
+  assert.equal(match.fills,0);
+  const under=await post('checksymbol',{symbol:'XYZ',filters:{min:10,max:0,volumeMax:0,avgVolumeEnabled:true}});
+  assert.deepEqual(under,match);
+  const rothCheck=await post('checksymbol',{symbol:'ABC',filters:{universe:'roth'}});
+  assert.equal(rothCheck.status,'active');
+  assert.equal(rothCheck.clearDate,offline.clearDate);
+  const within=await post('checksymbol',{symbol:'ABC',filters:{universe:'risk',riskLimit:4}});
+  assert.deepEqual(within,rothCheck);
+  assert.equal((await state('marc')).broker.revision,clear.broker.revision);
+  assert.equal((await state('joe')).history.count,0);
   const avg={avgVolumeEnabled:true,avgVolumeMin:750000,avgVolumeMax:750000};
+  const incomplete=await post('checksymbol',{symbol:'ABC',filters:{...avg,universe:'risk',riskLimit:4}});
+  assert.deepEqual(incomplete,rothCheck);
   assert.equal((await post('criteria',avg)).result,null);
   const checked=await post('scan',avg);
   assert.deepEqual(checked.result.rows.map(q=>[q.symbol,q.avgVolume]),[['XYZ',750000]]);
@@ -166,6 +200,8 @@ test('live workflow joins imported fills to quote batches, reimports and persist
   assert.equal((await post('criteria',{avgVolumeMin:0,avgVolumeMax:700000})).result.rows.length,0);
   await post('criteria',{avgVolumeEnabled:false});
   const skipped=await post('skip',{symbol:'xyz',skip:true});
+  const manual=await post('checksymbol',{symbol:'XYZ',filters:{exclude:''}});
+  assert.deepEqual(manual,match);
   assert.equal((await status()).revision,skipped.broker.revision);
   assert.notEqual(skipped.broker.revision,checked.broker.revision);
   assert.equal(skipped.result.rows.length,0);
@@ -203,6 +239,8 @@ test('live workflow joins imported fills to quote batches, reimports and persist
   assert.equal((await scoped('regular')).open[0].shares,5);
   assert.equal((await scoped('tradestation')).matchCount,0);
   assert.equal(partial.history.open[0].shares,5);assert.equal(partial.history.permanentCents,350);
+  const reduced=await post('checksymbol',{symbol:'ABC'});
+  assert.equal(reduced.status,'active');assert.equal(Math.round(reduced.riskCents),50);
   assert.equal(partial.result.rows.length,0);assert.equal(partial.history.open[0].entryCents,50);
   assert.equal((await post('import',roth)).history.matchCount,1);
   const newCsv=csv.replace(day+',09:40:00,TRD',day+',09:41:00,TRD,BOT +40 ABC @10,-400,,\n'+day+',09:40:00,TRD')
@@ -211,6 +249,7 @@ test('live workflow joins imported fills to quote batches, reimports and persist
   assert.equal(imported.history.count,5); assert.equal(imported.history.matchCount,2);
   assert.equal(imported.history.open.length,0);assert.equal(Math.round(imported.history.carried),50);
   assert.equal(imported.result.rows.length,0);
+  assert.equal((await post('checksymbol',{symbol:'ABC'})).status,'clear');
   await post('skip',{symbol:'FRESH',skip:true});
   const [broker]=await (await fetch(base+'/api/profiles/marc/brokeraccounts')).json();
   assert.ok(broker.key.startsWith('ts:'));assert.ok(!JSON.stringify(broker).includes('fixture-'));
@@ -220,6 +259,11 @@ test('live workflow joins imported fills to quote batches, reimports and persist
   assert.equal(synced.history.count,6);assert.equal(synced.broker.linked,true);
   assert.equal(synced.broker.accountKey,broker.key);
   assert.equal((await post('brokersync',{})).history.count,6);
+  await writeFile(join(folder,'orders-failed'),'1');
+  const staleOrders=await post('checksymbol',{symbol:'XYZ'});
+  assert.match(staleOrders.warning,/not refreshed/);
+  assert.equal(staleOrders.status,'clear');
+  await rm(join(folder,'orders-failed'));
   const hold=join(folder,'pause-orders');
   const previousSnapshot=(await state('marc')).result.received;
   await writeFile(hold,'hold');

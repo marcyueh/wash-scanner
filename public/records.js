@@ -3,6 +3,7 @@ import {renderCalendar} from './calendar.js';
 import {showAudit,showConflicts} from './import-preview.js';
 
 let washTab='open', currentAnalysis, tradeRequest=0, page=1, basisPage=1, searchTimer;
+let selectedYear='all';
 let sourceState,scope='all',scopeRequest=0;
 const tradeSort={fills:{key:'time',direction:'desc'},rounds:{key:'exit',direction:'desc'},combined:{key:'latest',direction:'desc'}};
 const sortKeys={fills:['symbol','time','disallowed','side','shares','price','cash','pnl','adjustment','after','account'],
@@ -49,7 +50,7 @@ function showPermanent(state,symbol){
   const rows=symbol?h.permanentMatches.filter(r=>r.symbol===symbol):h.permanentMatches;
   const bySymbol=Map.groupBy(rows,r=>r.symbol);
   const amount=symbol?(totals[0].outcome?.permanent??totalRange(totals[0].permanent)):totalRange(h.permanentCents,h.additionalRanges?.permanent);
-  $('permanentSummary').textContent=[accountViews[h.scope],rangeText(amount),
+  $('permanentSummary').textContent=[...(h.year && h.year!=='all'?[h.year]:[]),accountViews[h.scope],rangeText(amount),
     totals.length+(totals.length===1?' symbol':' symbols'),rows.length+' itemized'].join(' · ');
   $('permanentGroups').replaceChildren(...totals.map(total=>{
     const matches=bySymbol.get(total.symbol) || [];
@@ -83,7 +84,7 @@ function showPending(state,symbol){
   $('pendingTitle').textContent=(symbol?symbol+' · ':'')+matchedSalesLabel(rows);
   const selected=symbol?h.bySymbol.find(t=>t.symbol===symbol):null;
   const amount=selected?(selected.outcome?.pending??totalRange(selected.pending)):totalRange(h.pendingCents,h.additionalRanges?.pending);
-  $('pendingSummary').textContent=[view,rangeText(amount)+' total',countMatches(rows.length)+' itemized for '+money(rows.reduce((sum,r)=>sum+r.cents,0))].join(' · ');
+  $('pendingSummary').textContent=[...(h.year && h.year!=='all'?[h.year]:[]),view,rangeText(amount)+' total',countMatches(rows.length)+' itemized for '+money(rows.reduce((sum,r)=>sum+r.cents,0))].join(' · ');
   $('pendingPairs').replaceChildren(...[...groups].map(([pair,g])=>el('p',pair+' · '+countMatches(g.count)+' · '+money(g.cents))));
   for(const t of h.bySymbol.filter(t=>t.outcome && t.outcome.pending.max>0 && (!symbol || t.symbol===symbol)))
     if(!rows.some(r=>r.symbol===t.symbol))$('pendingPairs').append(el('p',t.symbol+' · '+rangeText(t.outcome.pending)+' across possible match sequences'));
@@ -92,7 +93,51 @@ function showPending(state,symbol){
   $('pendingRows').onclick=e=>{if(e.target.closest('.symbol-link'))$('pendingDialog').close();};
   $('pendingDialog').showModal();
 }
+function syncYearSelectors(state){
+  const sources=state.history.sources || [];
+  const current=Number(easternDate.format(state.history.asOf).slice(0,4));
+  const years=new Set([current,current+1,...(state.history.lossYears??[]).map(Number)]);
+  for(const s of sources){
+    for(const year of Object.keys(s.fillYears??{}))years.add(Number(year));
+    for(const p of [...s.periods,...(s.requestedSince && s.through?[{start:s.requestedSince,end:s.through}]:[])]){
+      for(let y=Number(p.start.slice(0,4));y<=Number(p.end.slice(0,4));y++)years.add(y);
+    }
+  }
+  const options=['all',...[...years].sort((a,b)=>b-a).map(String)];
+  if(!options.includes(selectedYear))selectedYear='all';
+  for(const id of ['analysisYear','historyYear']){
+    const select=$(id);
+    if([...select.options].map(o=>o.value).join()!==options.join())
+      select.replaceChildren(...options.map(y=>new Option(y==='all'?'All years':y,y)));
+    select.value=selectedYear;
+  }
+}
+function reportCoverage(target,sources,year,mode){
+  const start=year+'-01-01',end=year+'-12-31',next=String(Number(year)+1);
+  const formatSpan=(a,b)=>a===b?displayDate(a):displayDate(a)+' – '+displayDate(b);
+  function intervals(periods,from,to){
+    return periods.filter(p=>p.end>=from && p.start<=to).map(p=>formatSpan(p.start<from?from:p.start,p.end>to?to:p.end)).join(' · ');
+  }
+  const rows=sources.map(s=>{
+    const account=mode==='sample'?'Sample · '+s.label:s.broker?s.label:'TOS · '+s.label;
+    const periods=s.basis==='sync' && s.requestedSince?[{start:s.requestedSince,end:s.through}]:s.periods;
+    const label=s.broker?'Broker request':'Statement';
+    const span=year==='all'?periods.map(p=>formatSpan(p.start,p.end)).join(' · '):intervals(periods,start,end);
+    const fills=year==='all'?s:s.fillYears?.[year];
+    const dates=fills?.first!=null?formatSpan(easternDate.format(fills.first),easternDate.format(fills.last)):'No recorded fills';
+    const fields=[account,span?label+' · '+span:'No documented period',dates,displayDate(s.through)];
+    if(year!=='all')fields.push(intervals(periods,next+'-01-01',next+'-01-30') || 'No documented period');
+    return fields;
+  });
+  table(target,['Account','Statement / requested sync dates','First – last recorded fill','Latest source date',
+    ...(year==='all'?[]:['Following Jan 1–30'])],rows,'No account records in this view.');
+}
 function renderSourceDates(h,mode){
+  $('cutoffNote').hidden=selectedYear!=='all';
+  if(selectedYear!=='all'){
+    $('cutoffSummary').textContent=selectedYear+' coverage by account. January records can match December losses.';
+    reportCoverage($('sourceDates'),h.sources,selectedYear,mode);return;
+  }
   const today=easternDate.format(h.asOf);
   $('cutoffSummary').textContent='For a buy on '+displayDate(today)+', check loss sales from '+displayDate(h.lookbackStart)+' through '+displayDate(today)+' (inclusive).';
   const rows=(h.sources || []).map(s=>{
@@ -114,36 +159,44 @@ function renderSourceDates(h,mode){
 }
 export function showAnalysis(state) {
   sourceState=state;
+  syncYearSelectors(state);
+  reportCoverage($('historySources'),state.history.sources??[],selectedYear,state.mode);
   const ticket=++scopeRequest;
   for(const button of $('accountTabs').querySelectorAll('button'))button.setAttribute('aria-pressed',String(button.dataset.account===scope));
   $('accountNote').textContent=scope==='all'?'Combined across this profile’s accounts.':'Matches include losses or replacements in this account. Cross-account matches can appear in both account views.';
-  if(scope==='all'){renderAnalysis(state);return;}
+  if(scope==='all' && selectedYear==='all'){renderAnalysis(state);return;}
   currentAnalysis=null;
   $('cutoffSummary').textContent='Loading source dates…';$('sourceDates').replaceChildren();
   $('washMetrics').replaceChildren();$('washRows').replaceChildren();$('washCoverage').textContent='Loading account…';$('washNote').textContent='';
-  request('analysis',state.mode,undefined,{account:scope}).then(h=>{
+  request('analysis',state.mode,undefined,{account:scope,year:selectedYear}).then(h=>{
     if(ticket!==scopeRequest)return;
+    if(selectedYear!=='all' && h.year!==selectedYear)throw Error('Restart the local server to load tax-year reporting.');
     renderAnalysis({...state,history:{...state.history,...h}});
   }).catch(e=>{if(ticket===scopeRequest)$('washCoverage').textContent=e.message;});
 }
 function renderAnalysis(state) {
   currentAnalysis=state;
   const h=state.history;
+  const annual=h.year && h.year!=='all';
   const salesLabel=matchedSalesLabel(h.basisReview);
   renderSourceDates(h,state.mode);
   const ready=scope==='all'?(state.mode==='sample' || h.imports.length>0):!!(h.last || h.review.length);
   const atRisk=h.riskCents??h.open.reduce((sum,row)=>sum+row.cents,0),ranges=h.additionalRanges;
-  metrics($('washMetrics'),[
+  const metricsTitle=annual?h.year+' · ':'';
+  const tiles=[
     ['Total exposure',ready?(h.totalExposure?rangeText(h.totalExposure):money(atRisk+h.permanentCents)):'—','Loss at risk + permanent IRA loss, including modeled amounts'],
     ['Loss at risk',ready?rangeText(totalRange(atRisk,ranges?.risk)):'—','Remaining taxable loss exposed to a qualifying replacement'],
     ['Permanent IRA loss',ready && h.hasIra?matchAmount(state,h.permanentCents,null,true,totalRange(h.permanentCents,ranges?.permanent)):'—',h.hasIra?'Taxable losses matched to IRA purchases':'No IRA records imported'],
     [salesLabel,ready?matchAmount(state,h.pendingCents,null,false,totalRange(h.pendingCents,ranges?.pending)):'—','Paired taxable short losses · tax treatment pending'],
     ['Still deferred',ready?rangeText(totalRange(h.carried,ranges?.carried)):'—','Basis carried into open taxable lots'],
     ['Historical wash-sale adjustments',ready?rangeText(totalRange(h.matchedCents,ranges?.historical)):'—','Includes successive transfers of a loss']
-  ]);
+  ];
+  const shown=annual?[tiles[5],tiles[2],tiles[3]]:tiles;
+  metrics($('washMetrics'),shown.map(([name,value,detail])=>[metricsTitle+name,value,detail]));
   $('washCoverage').textContent=h.last?(state.mode==='sample'?'Sample records':'Imported records')+' · Latest fill '+stamp(h.last)+' ET':'No stock fills available';
   if (ready && Number.isInteger(h.resolvedSymbols))
     $('washCoverage').textContent+=' · '+h.resolvedSymbols+' fully resolved · '+(h.outcomeSymbols||0)+' with modeled totals · '+(h.partialSymbols||0)+' partial · '+(h.review.length-(h.partialSymbols||0)-(h.outcomeSymbols||0))+' excluded';
+  if(annual)$('washCoverage').textContent=h.year+' loss sales · Short losses use estimated completion dates. Open windows, replacements, review and calendar use all years.';
   for(const b of $('analysisTabs').querySelectorAll('button')) {
     if(b.dataset.tab==='review')b.textContent='Needs review ('+h.review.length+')';
     if(b.dataset.tab==='pending')b.textContent=salesLabel+' ('+h.basisReview.length+')';
@@ -171,6 +224,11 @@ function renderAnalysis(state) {
     $('washNote').textContent=settlementNote+' Dates assume no further losses. By symbol includes amounts whose individual lots still need confirmation.';
   } else if(washTab==='symbols') {
     const rows=h.bySymbol??[];
+    if(annual){
+      const affected=rows.filter(r=>['historical','permanent','pending'].some(k=>(r.outcome?.[k]?.max??r[k])>0));
+      table($('washRows'),['Symbol','Historical disallowed','Permanent IRA',salesLabel],affected.map(r=>[ticker(r.symbol),r.outcome?rangeText(r.outcome.historical):money(r.historical),matchAmount(state,r.permanent,r.symbol,true,r.outcome?.permanent),matchAmount(state,r.pending,r.symbol,false,r.outcome?.pending)]),'No matched losses for '+h.year+' in this selection.');
+      $('washNote').textContent='Totals follow the loss year across all replacement dates. Historical adjustments include successive transfers.';return;
+    }
     table($('washRows'),['Symbol','Historical disallowed','Still deferred','Permanent IRA','Current loss at risk','Buy risk','Sell / short risk',salesLabel],
       rows.map(r=>r.outcome?[ticker(r.symbol),rangeText(r.outcome.historical),rangeText(r.outcome.carried),matchAmount(state,r.permanent,r.symbol,true,r.outcome.permanent),
         rangeText(r.outcome.risk),rangeText(r.outcome.buy),rangeText(r.outcome.sell),matchAmount(state,r.pending,r.symbol,false,r.outcome.pending)]:[ticker(r.symbol),money(r.historical),r.partial?'Needs review':money(r.carried),matchAmount(state,r.permanent,r.symbol,true),
@@ -256,16 +314,21 @@ export async function showTrades(mode,number=1) {
   for(const btn of $('tradeTabs').querySelectorAll('button')){
     btn.classList.toggle('active',btn.dataset.view===view);btn.setAttribute('aria-pressed',String(btn.dataset.view===view));
   }
-  const data=await request('trades',mode,undefined,{page:number,symbol:$('tradeSymbol').value,side:$('tradeSide').value,date:$('tradeDay').value,
+  const data=await request('trades',mode,undefined,{year:selectedYear,page:number,symbol:$('tradeSymbol').value,side:$('tradeSide').value,date:$('tradeDay').value,
     exact:$('tradeSymbol').dataset.exact || '',outcome:$('tradeOutcome').value,view,
     sort:sort.key,direction:sort.direction,disallowedOnly:!rounds && $('washOnly').checked?'1':'0'});
   if(ticket!==tradeRequest || location.hash!=='#history')return;
+  if(selectedYear!=='all' && data.year!==selectedYear){
+    $('tradeMetrics').replaceChildren();$('tradeRows').replaceChildren();$('tradePage').textContent='';
+    $('prev').disabled=$('next').disabled=true;
+    $('tradeCoverage').textContent='Restart the local server to load tax-year reporting.';return;
+  }
   page=data.page;
   const v=data.totals;
   if(combined){
     metrics($('tradeMetrics'),[['Symbols',data.count,'Across this profile’s accounts'],['Completed trades',v.trades.toLocaleString(),'Flat to flat within each account'],
       ['Net P&L',money(v.pnl),'Completed trades after fees'],['Wash loss disallowed',money(v.disallowed),'Confirmed on completed trades']]);
-    $('tradeCoverage').textContent='All imported dates. P&L and counts cover itemized completed trades. Modeled clearance dates use the latest possible outcome across accounts.';
+    $('tradeCoverage').textContent=(selectedYear==='all'?'All imported dates':selectedYear+' closing dates')+'. P&L and counts cover itemized completed trades. Modeled clearance dates use the latest possible outcome across accounts.';
     table($('tradeRows'),['Symbol','Round trips','Latest round trip (ET)','Net P&L','Wash loss disallowed','Matched sales · tax treatment pending','Outside window'],
       data.rows.map(r=>{
         const name=el('div');name.append(ticker(r.symbol));
@@ -280,7 +343,7 @@ export async function showTrades(mode,number=1) {
     const duration=ms=>ms<60000?Math.round(ms/1000)+'s':ms<3600000?(ms/60000).toFixed(1)+'m':(ms/3600000).toFixed(1)+'h';
     metrics($('tradeMetrics'),[['Closed trades',data.count,'Flat to flat by account'],['Win rate',data.count?Math.round(v.wins/data.count*100)+'%':'—','Positive net P&L'],
     ['Average duration',data.count?duration(v.duration/data.count):'—','Opening fill to closing fill'],['Net P&L',data.count?money(v.pnl):'—','After recorded fees']]);
-    $('tradeCoverage').textContent=(mode==='sample'?'Sample':'Imported')+' closed long and short positions · Unresolved symbols and open positions excluded';
+    $('tradeCoverage').textContent=(selectedYear==='all'?'':selectedYear+' closing dates · ')+(mode==='sample'?'Sample':'Imported')+' closed long and short positions · Unresolved symbols and open positions excluded';
     table($('tradeRows'),['Symbol','Position','Closed (ET)','Duration','Shares','Avg. entry','Avg. exit','Net P&L','Wash loss disallowed','Fills','Account'],
       data.rows.map(r=>[r.symbol,r.short?'Short':'Long',stamp(r.exit),duration(r.exit-r.entry),r.shares,price(r.short?r.sell:r.buy),price(r.short?r.buy:r.sell),
         el('span',money(r.pnl),r.pnl<0?'negative':r.pnl>0?'positive':''),money(r.disallowed),r.fills,r.account]),'No closed round trips match this selection.');
@@ -290,7 +353,7 @@ export async function showTrades(mode,number=1) {
     ['Buy / sell fills',v.bought+' / '+v.sold,'Execution count by side'],
     ['Realized P&L',v.resolvedSales?money(v.pnl):'—','Before wash adjustments · '+v.resolvedSales+' closing fills']
   ]);
-  $('tradeCoverage').textContent=(mode==='sample'?'Sample executions':'Imported executions')+' · Times in Eastern'+(v.unresolvedSales?' · '+v.unresolvedSales+' unresolved fills excluded from P&L':'');
+  $('tradeCoverage').textContent=(selectedYear==='all'?'':selectedYear+' execution dates · ')+(mode==='sample'?'Sample executions':'Imported executions')+' · Times in Eastern'+(v.unresolvedSales?' · '+v.unresolvedSales+' unresolved fills excluded from P&L':'');
   table($('tradeRows'),['Symbol','Trade time (ET)','Wash loss disallowed','Side','Shares','Fill price','Net cash','Realized P&L','Basis adjustment applied','P&L after wash','Account'],
     data.rows.map(f=>{
       const symbol=el('div');symbol.append(el('strong',f.symbol,'ticker'));
@@ -330,6 +393,11 @@ export function importLog(history) {
   table($('importLog'),['Statement','Account','Imported (ET)','Stock / ETF executions','Executions reconciled','Earlier cash fills','Symbols'],
     history.imports.map(i=>[i.name,i.accountLabel,stamp(i.at),i.fills,i.reconciled,i.recovered??'—',i.symbols]),'No statements imported into the live workspace yet.');
 }
+// History links from the scanner describe the complete saved symbol history.
+export function useAllHistoryYears(){
+  selectedYear='all';
+  if(sourceState)syncYearSelectors(sourceState);
+}
 export function wireRecords(getMode,onImport,onPreviewChange) {
   $('tradeRows').onclick=safe(async e=>{
     const key=e.target.closest('button[data-sort]')?.dataset.sort;
@@ -337,6 +405,11 @@ export function wireRecords(getMode,onImport,onPreviewChange) {
     const sort=tradeSort[$('tradeTabs').dataset.view||'fills'];
     sort.direction=key===sort.key?(sort.direction==='asc'?'desc':'asc'):['symbol','side','account'].includes(key)?'asc':'desc';
     sort.key=key;await showTrades(getMode());
+  });
+  for(const id of ['analysisYear','historyYear'])$(id).onchange=safe(async e=>{
+    selectedYear=e.target.value;basisPage=1;
+    if(sourceState)showAnalysis(sourceState);
+    if(location.hash==='#history')await showTrades(getMode());
   });
   $('accountTabs').onclick=e=>{if(e.target.dataset.account && sourceState){scope=e.target.dataset.account;basisPage=1;showAnalysis(sourceState);}};
   $('analysisTabs').onclick=e=>{if(e.target.dataset.tab){washTab=e.target.dataset.tab;if(currentAnalysis)renderAnalysis(currentAnalysis);}};

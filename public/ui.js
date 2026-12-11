@@ -13,6 +13,24 @@ export const price = v => v==null ? '—' : v.toLocaleString('en-US',{style:'cur
 export const money = cents => cents==null ? '—' : price(Math.round(cents)/100);
 export const symbolText = symbols => symbols.join(',');
 
+// Use the same per-symbol totals and modeled bounds as Wash-sale analysis.
+export function symbolLossHistory(history,symbol){
+  if(!history.hasTaxableFills)return '';
+  const row=history.bySymbol.find(r=>r.symbol===symbol);
+  const unresolved=history.review.some(r=>r.symbol===symbol) && !row?.outcome;
+  if(unresolved && !row)return 'Historical disallowed loss needs review.';
+  const bounds=key=>row?.outcome?.[key]??{min:row?.[key]??0,max:row?.[key]??0};
+  const amount=n=>n>0 && n<1?'<$0.01':money(n);
+  const display=key=>{
+    const {min,max}=bounds(key),low=amount(min),high=amount(max);
+    return low===high?low:low+'–'+high;
+  };
+  const parts=[(unresolved?'Confirmed historical disallowed loss (partial)':'Historical disallowed loss')+' '+display('historical')];
+  if(bounds('permanent').max>0)parts.push('includes '+display('permanent')+' permanent IRA loss');
+  if(bounds('pending').max>0)parts.push(display('pending')+' pending IRA tax treatment (separate)');
+  return parts.join(' · ');
+}
+
 export function wireWatchlists(currentMode,currentResult){
   const prefix=()=> 'wash.'+profile+'.'+currentMode()+'.watchlist.';
   const groupSize=100,group=$('savedGroup');

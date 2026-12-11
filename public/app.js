@@ -1,5 +1,5 @@
-import {$,el,money,price,request,safe,stamp,table,ticker,message,profile,profileName,preference,scanQuoteCounts,symbolText,wireWatchlists} from './ui.js';
-import {showAnalysis,showTrades,importLog,wireRecords} from './records.js';
+import {$,el,money,price,request,safe,stamp,table,ticker,message,profile,profileName,preference,scanQuoteCounts,symbolLossHistory,symbolText,wireWatchlists} from './ui.js';
+import {showAnalysis,showTrades,importLog,useAllHistoryYears,wireRecords} from './records.js';
 import {initRanges,rangeValues,showRanges} from './scan-ranges.js';
 import {amountText,clearingDates} from './calendar.js';
 
@@ -92,12 +92,103 @@ function renderGuide() {
   $('tutorialText').textContent=text;
 }
 function setMode(value) {
+  resetCheck();
   mode=value;$('mode').value=value;localStorage.setItem('wash.'+profile+'.mode',value);
   refreshLists();
   window.history.replaceState(null,'',location.pathname+'?profile='+profile+location.hash);
 }
+let checkRequest,checkedVersion,checkExpiry;
+function resetCheck(){
+  checkRequest?.abort();
+  checkRequest=null;checkedVersion=null;
+  clearTimeout(checkExpiry);
+  $('checkResult').replaceChildren();
+  $('checkButton').textContent='Check symbol';
+  $('checkButton').disabled=!state || busy || updatingSkip;
+}
+function showCheck(data){
+  const result=$('checkResult');
+  const active=data.status==='active',review=data.status==='review';
+  result.dataset.status=active?'hold':review?'unknown':'pass';
+  const label=active?(data.modeled && data.minRiskCents===0?'Possible window':'Active window'):review?'Needs review':'No active window';
+  const title=(mode==='sample'?'Sample · ':'')+data.symbol+' · '+label;
+  const details=[];
+  if(active){
+    const amount=cents=>cents>0 && cents<1?'<$0.01':money(cents);
+    const low=amount(data.minRiskCents),high=amount(data.riskCents);
+    details.push((low===high?high:low+'–'+high)+' at risk');
+    if(data.buyClearDate)details.push('Buy clears '+data.buyClearDate);
+    if(data.sellClearDate)details.push('Sell clears '+data.sellClearDate);
+    if(data.buyClearDate && data.sellClearDate)details.push('Round trip clears '+data.clearDate);
+  }else if(!review){
+    details.push('$0.00 at risk');
+  }
+  if(data.reason)details.push(data.reason);
+  result.replaceChildren(el('strong',title),el('span',details.join(' · ')));
+  const prior=el('p',data.fills?'Previously traded':'No recorded trades for this ticker. Verify the symbol.');
+  result.append(prior);
+  const historyText=symbolLossHistory(state.history,data.symbol);
+  if(historyText)result.append(el('p',historyText));
+  if(!active && !review && data.fills)result.append(el('p','No unmatched loss remains in the saved records.','hint'));
+  if(active)result.append(el('p',(data.modeled?'Latest modeled dates':'Dates')+' in ET assuming no new trades.','hint'));
+  if(data.warning)result.append(el('p',data.warning));
+  if(mode==='live' && state.history.sources?.length){
+    const sources=state.history.sources.map(s=>s.label+' '+(s.through||'unknown'));
+    result.append(el('p','Records through '+sources.join(' · ')+'. Later unrecorded trades can change this result.','hint'));
+  }
+  if(data.fills){
+    const link=ticker(data.symbol);
+    link.textContent='View '+data.symbol+' executions';
+    link.addEventListener('click',useAllHistoryYears,{capture:true});
+    result.append(link);
+    // A missing date must never hide the window or change its verdict.
+    request('trades',mode,undefined,{symbol:data.symbol,exact:'1',sort:'time',direction:'desc'})
+      .then(({rows})=>{
+        const fill=rows[0];
+        if(prior.isConnected && fill?.symbol===data.symbol)
+          prior.textContent='Previously traded · Last execution '+stamp(fill.time)+' ET';
+      }).catch(()=>{});
+  }
+}
+$('checkTicker').oninput=resetCheck;
+$('checkForm').onsubmit=async event=>{
+  event.preventDefault();
+  resetCheck();
+  if(!state || busy || updatingSkip)return;
+  const input=$('checkTicker'),target=mode,controller=checkRequest=new AbortController();
+  input.value=input.value.trim().toUpperCase();
+  $('checkButton').disabled=true;$('checkButton').textContent='Checking…';
+  try{
+    const data=await request('checksymbol',target,{symbol:input.value},{},controller.signal);
+    if(controller.signal.aborted)return;
+    if(!data.status)throw Error('Restart Wash Scanner to load the wash-sale window check.');
+    if(state.history.version!==data.version || marketDay.format(state.history.asOf)!==data.day){
+      const fresh=await request('state',target,undefined,{},controller.signal);
+      if(controller.signal.aborted)return;
+      await updateWindowView(fresh);
+      if(controller.signal.aborted)return;
+    }
+    if(state.history.version!==data.version || data.day!==marketDay.format(Date.now())){
+      $('checkResult').textContent='Records changed. Check again.';return;
+    }
+    input.value=data.symbol;
+    checkedVersion=data.version;
+    showCheck(data);
+    if(target==='live'){
+      checkExpiry=setTimeout(()=>{resetCheck();$('checkResult').textContent='Check again to include any new trades.';},60000);
+    }
+  }catch(error){
+    if(!controller.signal.aborted)$('checkResult').textContent=error.message;
+  }finally{
+    if(checkRequest===controller){
+      checkRequest=null;$('checkButton').disabled=busy || updatingSkip;$('checkButton').textContent='Check symbol';
+    }
+  }
+};
 function renderScanner() {
   if (!state) return;
+  if(busy || (checkedVersion && checkedVersion!==state.history.version))resetCheck();
+  $('checkButton').disabled=!!checkRequest || busy || updatingSkip;
   $('avgVolumeEnabled').disabled=busy || state.filters.avgVolumeEnabled===undefined;
   const h=state.history,r=dirty || busy || state.filters.universe!==$('universe').value ? null : state.result;
   const roth=$('universe').value==='roth';
@@ -171,6 +262,7 @@ function skipButton(symbol,skip) {
 async function setSkip(symbol,skip) {
   if(updatingSkip || busy)return;
   updatingSkip=true;
+  resetCheck();
   const target=mode;
   try{
     const data=await request('skip',target,{symbol,skip});
@@ -316,6 +408,7 @@ async function checkSession(){
     const connected=b.connected??(b.access || (await request('state','sample')).connected);
     if(state!==snapshot || mode!==target)return;
     const changed=b.revision!==snapshot.broker.revision || b.syncedAt!==snapshot.broker.syncedAt || b.checkedAt!==snapshot.broker.checkedAt;
+    if(mode==='live' && (newDay || connected!==snapshot.connected))resetCheck();
     snapshot.connected=connected;
     renderConnection(connected);
     renderBroker(b);
@@ -619,6 +712,7 @@ $('quickConnect').onclick=()=>{
 };
 window.addEventListener('pageshow',e=>{if(e.persisted){setConnecting(false);void checkSession();}});
 for(const id of ['disconnect','forget'])$(id).onclick=async()=>{
+  resetCheck();
   try{apply(await request('disconnect',mode,{forget:id==='forget'}));clearCredentialFields();$('dialogError').textContent=id==='forget'?'Saved credentials removed for '+profileName()+'.':'Connection closed.';}
   catch(e){$('dialogError').textContent=e.message;}
 };

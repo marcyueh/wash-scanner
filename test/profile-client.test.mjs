@@ -1,6 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
+test('single-symbol history separates permanent and pending amounts and preserves incomplete data',async t=>{
+  globalThis.location=new URL('http://localhost/?profile=joe');
+  t.after(()=>{delete globalThis.location;});
+  const {symbolLossHistory}=await import('../public/ui.js');
+  const h={hasTaxableFills:true,bySymbol:[{symbol:'ABC',historical:14,permanent:5.6,pending:9}],review:[]};
+  assert.equal(symbolLossHistory(h,'ABC'),'Historical disallowed loss $0.14 · includes $0.06 permanent IRA loss · $0.09 pending IRA tax treatment (separate)');
+  assert.equal(symbolLossHistory(h,'NEW'),'Historical disallowed loss $0.00');
+  h.review.push({symbol:'XYZ'},{symbol:'ABC'});
+  assert.equal(symbolLossHistory(h,'XYZ'),'Historical disallowed loss needs review.');
+  assert.match(symbolLossHistory(h,'ABC'),/partial/);
+  h.bySymbol[0].outcome={historical:{min:14,max:21},permanent:{min:0,max:0.2},pending:{min:0,max:0}};
+  assert.equal(symbolLossHistory(h,'ABC'),'Historical disallowed loss $0.14–$0.21 · includes $0.00–<$0.01 permanent IRA loss');
+  assert.equal(symbolLossHistory({...h,hasTaxableFills:false},'ABC'),'');
+});
+
 test('calendar counts each symbol on its last active clearance date across month and year boundaries',async t=>{
   globalThis.location=new URL('http://localhost/?profile=joe');
   t.after(()=>{delete globalThis.location;});

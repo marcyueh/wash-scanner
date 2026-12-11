@@ -1,7 +1,7 @@
 import { afterWindow, exposure } from './wash.mjs';
 import { importAudit } from './import-audit.mjs';
 import { tradeDate, shiftDate, alignExecutionPair } from './statement.mjs';
-import { accountInScope, exact } from './outcome.mjs';
+import { accountInScope, exact, lossYear } from './outcome.mjs';
 
 export function accountLabel(history,account) {
   const type=history.registrations?.[account] || ({taxable:'Taxable',retirement:'IRA','other-retirement':'Other retirement'})[history.accounts[account]];
@@ -45,8 +45,21 @@ function recordsNeeded(state,issues,fills,label) {
   return needs;
 }
 
-export function analysis(ledger, qty, history, scope='all', checkedAt=history?.tradestation?.syncedAt) {
+function reportYear(value){
+  if(value==null || value==='all')return 'all';
+  if(!/^[1-9]\d{3}$/.test(value))throw Error('Choose a four-digit tax year or All years.');
+  return value;
+}
+const yearIncludes=(year,time)=>year==='all' || tradeDate(time).startsWith(year+'-');
+export function analysis(ledger, qty, history, scope='all', checkedAt=history?.tradestation?.syncedAt, year='all') {
   if (!['all','regular','roth','tradestation'].includes(scope)) throw Error('Unknown analysis account.');
+  year=reportYear(year);
+  const lossYears=new Set();
+  function includeMatch(match){
+    const matchYear=lossYear(match);
+    lossYears.add(matchYear);
+    return year==='all' || matchYear===year;
+  }
   const inScope=account=>accountInScope(history,scope,account);
   const label=account=>history?accountLabel(history,account):account;
   const sourceIssues=Map.groupBy(history?.issues || [],i=>i.symbol);
@@ -61,20 +74,30 @@ export function analysis(ledger, qty, history, scope='all', checkedAt=history?.t
   let symbolCount=0,first=null,last=null;
   const sources=new Map(Object.keys(history?.accounts || {}).filter(inScope).map(account=>[account,{
     label:label(account),broker:account===history.tradestation?.account,
-    periods:history.statementPeriods?.[account] || [],first:null,last:null
+    periods:history.statementPeriods?.[account] || [],fillYears:{},first:null,last:null
   }]));
   for(const f of ledger.fills)if(inScope(f.account) && f.time<=ledger.asOf){
     first??=f.time;last=f.time;
     const source=sources.get(f.account);
-    if(source){source.first??=f.time;source.last=f.time;}
+    if(source){
+      source.first??=f.time;source.last=f.time;
+      const range=source.fillYears[tradeDate(f.time).slice(0,4)]??={first:f.time};
+      range.last=f.time;
+    }
   }
   for (const [symbol,s] of ledger.symbols) {
     if(scope!=='all' && ![...s.accounts].some(inScope))continue;
     symbolCount++;
     if (s.reasons.size) {
-      const outcome=s.outcome?.views[scope];
-      const prefix=s.prefix && {before:s.prefix.before,permanent:s.prefix.views[scope].permanent};
-      review.push({symbol,reason:[...s.reasons].join(' · '),partialBefore:s.partialBefore,outcome,prefix,
+      for(const matchYear of Object.keys(s.outcome?.years?.[scope]??{}))lossYears.add(matchYear);
+      let outcome=s.outcome?.views[scope];
+      if(outcome && year!=='all'){
+        const zeros={min:0,max:0};
+        const annual=s.outcome.years?.[scope]?.[year];
+        outcome={...outcome,...Object.fromEntries(['historical','permanent','pending','matchCount'].map(k=>[k,annual?.[k]??zeros]))};
+      }
+      const prefix=year==='all' && s.prefix && {before:s.prefix.before,permanent:s.prefix.views[scope].permanent};
+      review.push({symbol,reason:[...s.reasons].join(' · '),partialBefore:s.partialBefore,outcome:s.outcome?.views[scope],prefix,
         needed:recordsNeeded(s,sourceIssues.get(symbol)||[],datedOrders.get(symbol)||[],label)});
       if(outcome){
         outcomeSymbols++;
@@ -102,6 +125,7 @@ export function analysis(ledger, qty, history, scope='all', checkedAt=history?.t
           else {total.carried=range.min;carried+=range.min;}
         }
         for(const m of s.outcome.iraMatches??[]){
+          if(!includeMatch(m))continue;
           if(!inScope(m.saleAccount) && !inScope(m.replacementAccount))continue;
           const row={...m,symbol,saleAccount:label(m.saleAccount),replacementAccount:label(m.replacementAccount)};
           if(m.treatment==='permanent')aggregatePermanentRows.push(row);
@@ -115,6 +139,7 @@ export function analysis(ledger, qty, history, scope='all', checkedAt=history?.t
     const total={symbol,historical:0,permanent:0,pending:0,carried:0,buyRisk:0,shortRisk:0,partial:!!s.reasons.size};
     bySymbol.push(total);
     for (const match of s.matches) {
+      if(!includeMatch(match))continue;
       if(!inScope(match.saleAccount) && !inScope(match.replacementAccount))continue;
       const row={...match,symbol,saleAccount:label(match.saleAccount),replacementAccount:label(match.replacementAccount)};
       if(match.treatment==='IRA sale · review'){
@@ -164,8 +189,8 @@ export function analysis(ledger, qty, history, scope='all', checkedAt=history?.t
   repriced.sort((a,b)=>b.replacement-a.replacement || b.sale-a.sale);
   const riskCents=aggregateRisk+open.reduce((sum,row)=>sum+row.cents,0);
   const baseExposure=riskCents+permanentCents;
-  return {open,replacements,matches:matches.slice(0,100),matchCount:matches.length,carried,matchedCents,permanentCents,review,
-    totalExposure:{min:baseExposure+modeledExposure.min,max:baseExposure+modeledExposure.max},
+  return {year,lossYears:[...lossYears].sort(),open,replacements,matches:matches.slice(0,100),matchCount:matches.length,carried,matchedCents,permanentCents,review,
+    totalExposure:year==='all'?{min:baseExposure+modeledExposure.min,max:baseExposure+modeledExposure.max}:null,
     riskCents,additionalRanges,outcomeSymbols,modeledWindows,modeledMatchCount,
     permanentMatches:[...matches.filter(match=>match.treatment==='permanent'),...aggregatePermanentRows],
     bySymbol:bySymbol.filter(t=>t.outcome || t.historical || t.pending || t.carried || t.buyRisk || t.shortRisk)
@@ -196,12 +221,13 @@ function reportedSide(fill){
 }
 
 export function tradePage(history,ledger,query) {
+  const year=reportYear(query.get('year'));
   const symbol=(query.get('symbol') || '').trim().toUpperCase();
   const symbolMatches=name=>query.get('exact')==='1' ? name===symbol : name.includes(symbol);
   const side=query.get('side') || 'all';
   const day=query.get('date') || '';
-  if(query.get('view')==='combined')return combinedPage(history,ledger,query,symbolMatches);
-  if(query.get('view')==='rounds')return roundTripPage(history,ledger,query,symbolMatches,day);
+  if(query.get('view')==='combined')return combinedPage(history,ledger,query,symbolMatches,year);
+  if(query.get('view')==='rounds')return roundTripPage(history,ledger,query,symbolMatches,day,year);
   const disallowedOnly=query.get('disallowedOnly')==='1';
   const totals={shares:0,bought:0,sold:0,pnl:0,resolvedSales:0,unresolvedSales:0};
   function pnlFor(f) {
@@ -212,7 +238,7 @@ export function tradePage(history,ledger,query) {
   const rows=[];
   const labels=new Map(Object.keys(history.accounts).map(a=>[a,accountLabel(history,a)]));
   for (const f of ledger.fills) {
-    if(!symbolMatches(f.symbol) || (side==='buy' && f.qty<0) || (side==='sell' && f.qty>0) || (day && tradeDate(f.time)!==day))continue;
+    if(!symbolMatches(f.symbol) || !yearIncludes(year,f.time) || (side==='buy' && f.qty<0) || (side==='sell' && f.qty>0) || (day && tradeDate(f.time)!==day))continue;
     const pnl=pnlFor(f),state=ledger.symbols.get(f.symbol);
     const wash=pnl===null || history.accounts[f.account]!=='taxable'?null:ledger.taxResults.get(f);
     if(disallowedOnly && !(wash?.disallowed>0))continue;
@@ -242,7 +268,7 @@ export function tradePage(history,ledger,query) {
     }
     return row;
   });
-  return {...page,totals};
+  return {...page,totals,year};
 }
 
 function completedRoundTrips(history,ledger,symbolMatches) {
@@ -278,20 +304,21 @@ function completedRoundTrips(history,ledger,symbolMatches) {
   return closed;
 }
 
-function roundTripPage(history,ledger,query,symbolMatches,day) {
+function roundTripPage(history,ledger,query,symbolMatches,day,year) {
   const outcome=query.get('outcome') || 'all';
   const closed=completedRoundTrips(history,ledger,symbolMatches).filter(r=>
-    (!day || tradeDate(r.exit)===day) && (outcome==='all' || outcome===(r.pnl>0?'win':r.pnl<0?'loss':'flat')));
+    yearIncludes(year,r.exit) && (!day || tradeDate(r.exit)===day) && (outcome==='all' || outcome===(r.pnl>0?'win':r.pnl<0?'loss':'flat')));
   const totals={pnl:0,shares:0,wins:0,duration:0};
   for(const r of closed){totals.pnl+=r.pnl;totals.shares+=r.shares;totals.wins+=Number(r.pnl>0);totals.duration+=r.exit-r.entry;}
-  return {...sortedPage(closed,query,{symbol:r=>r.symbol,side:r=>r.short?'Short':'Long',exit:r=>r.exit,duration:r=>r.exit-r.entry,
+  return {year,...sortedPage(closed,query,{symbol:r=>r.symbol,side:r=>r.short?'Short':'Long',exit:r=>r.exit,duration:r=>r.exit-r.entry,
     shares:r=>r.shares,entryPrice:r=>r.short?r.sell:r.buy,exitPrice:r=>r.short?r.buy:r.sell,pnl:r=>r.pnl,disallowed:r=>r.disallowed,fills:r=>r.fills,account:r=>r.account},'exit'),totals};
 }
 
-function combinedPage(history,ledger,query,symbolMatches){
+function combinedPage(history,ledger,query,symbolMatches,year){
+  const activeSymbols=year==='all'?null:new Set(ledger.fills.filter(f=>yearIncludes(year,f.time)).map(f=>f.symbol));
   const symbols=new Map();
   for(const [symbol,state] of ledger.symbols){
-    if(!symbolMatches(symbol))continue;
+    if(!symbolMatches(symbol) || (activeSymbols && !activeSymbols.has(symbol)))continue;
     const unknown=state.reasons.size>0 && !state.partialBefore;
     const view=state.outcome?.views.all;
     const latestDay=view?Math.max(view.lastLongDay??-Infinity,view.lastShortDay??-Infinity):
@@ -302,13 +329,14 @@ function combinedPage(history,ledger,query,symbolMatches){
       review:[...state.reasons].join(' · ')});
   }
   for(const r of completedRoundTrips(history,ledger,symbolMatches)){
+    if(!yearIncludes(year,r.exit))continue;
     const s=symbols.get(r.symbol);
     s.trades++;s.latest=r.exit;s.pnl+=r.pnl;s.disallowed+=r.disallowed;s.pending+=r.pending;
   }
   const rows=[...symbols.values()].filter(r=>query.get('disallowedOnly')!=='1' || r.disallowed>0);
   const totals={trades:0,pnl:0,disallowed:0,pending:0};
   for(const row of rows)for(const key of Object.keys(totals))totals[key]+=row[key]??0;
-  return {...sortedPage(rows,query,{symbol:r=>r.symbol,trades:r=>r.trades,latest:r=>r.latest,
+  return {year,...sortedPage(rows,query,{symbol:r=>r.symbol,trades:r=>r.trades,latest:r=>r.latest,
     pnl:r=>r.pnl,disallowed:r=>r.disallowed,pending:r=>r.pending,clearDate:r=>r.clearDate},'latest'),totals};
 }
 

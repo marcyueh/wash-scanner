@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {buildLedger,calendarRiskChanges,exposure,watchlist,defaults,criteria} from '../wash.mjs';
+import {buildLedger,calendarRiskChanges,exposure,washWindow,watchlist,defaults,criteria} from '../wash.mjs';
 import {emptyHistory,mergeStatement,parseStatement} from '../statement.mjs';
 import {averageDailyVolume,parseDirectory,readQuote} from '../market.mjs';
 import {analysis,tradePage,parseReport} from '../reporting.mjs';
@@ -31,6 +31,29 @@ function ledger(fills,day,accounts={a:'taxable'}) {
   return buildLedger({...emptyHistory(),accounts,batches:{fills}},date(day)+10000);
 }
 const risk = (l,qty) => exposure(l.symbols.get('ABC'),qty).cents;
+test('single-symbol checks ignore old losses and report active windows through day 30',()=>{
+  const fills=[fill(0,10,10),fill(1,-10,9)];
+  const active=washWindow(ledger(fills,31),'ABC');
+  assert.equal(active.status,'active');
+  assert.equal(active.riskCents,1000);
+  assert.equal(active.buyClearDate,'2026-02-02');
+  assert.equal(washWindow(ledger(fills,32),'ABC').status,'clear');
+  assert.equal(washWindow(ledger(fills,31),'ABC.B').status,'review');
+  assert.equal(washWindow(ledger(fills,32),'ABC.B').status,'clear');
+  assert.equal(washWindow(ledger([fill(1,-10,9)],2),'ABC').status,'review');
+});
+test('single-symbol checks preserve both modeled dates and risk bounds',()=>{
+  const day=Math.floor(date(0)/86400000);
+  const state={reasons:new Set(['Overlapping trades']),outcome:{views:{all:{
+    risk:{min:0,max:205},lastLongDay:day,lastShortDay:day+3
+  }}}};
+  const result=washWindow({hasTaxableFills:true,symbols:new Map([['XYZ',state]])},'XYZ');
+  assert.equal(result.status,'active');
+  assert.equal(result.minRiskCents,0);assert.equal(result.riskCents,205);
+  assert.equal(result.buyClearDate,'2026-02-01');
+  assert.equal(result.sellClearDate,'2026-02-04');
+  assert.equal(result.clearDate,result.sellClearDate);
+});
 test('clearance breakdown separates earlier exposure, same-day basis recovery and later trades',()=>{
   const fills=[fill(0,10,10),fill(1,-10,8),fill(2,10,9),fill(2,-10,9.5),fill(3,10,10),fill(4,-10,9)];
   fills[3].time+=1000;
@@ -840,4 +863,56 @@ test('combined history separates pending IRA allocations and uses the latest act
   const a=analysis(l,100,h);
   assert.equal(r.trades,2);assert.equal(r.disallowed,0);assert.equal(r.pending,500);
   assert.equal(r.clearDate,a.open.find(x=>x.short).clearDate);
+});
+
+test('annual reports preserve cross-year basis, IRA matches, calendar windows and closing-year round trips',()=>{
+  const h={...emptyHistory(),accounts:{a:'taxable',ira:'retirement'},registrations:{ira:'Roth IRA'}};
+  const at=(day,time)=>Date.parse(day+'T'+time+'Z');
+  const leg=(day,time,qty,price,account='a',symbol='ABC')=>({...fill(0,qty,price,account),time:at(day,time),symbol});
+  const rows=[leg('2026-12-30','15:00',10,12),leg('2026-12-31','15:00',-10,10),
+    leg('2026-12-31','16:00',2,10,'a','OVR'),leg('2027-01-04','15:00',4,11,'ira'),
+    leg('2027-01-04','16:00',-2,13,'a','OVR')];
+  h.batches={batch:rows};
+  const l=buildLedger(h,at('2027-01-05','17:00'));
+  const annual=(year,scope='all')=>analysis(l,100,h,scope,undefined,year);
+  const prev=annual('2026'),next=annual('2027'),all=annual('all');
+  assert.equal(prev.permanentCents,800);assert.equal(next.permanentCents,0);
+  assert.equal(prev.matches[0].replacement,rows[3].time);
+  assert.equal(annual('2026','roth').permanentCents,800);
+  assert.deepEqual(prev.open,next.open);assert.deepEqual(next.open,all.open);
+  assert.equal(next.open[0].clearDate,'2027-01-31');assert.equal(next.riskCents,1200);
+  assert.deepEqual(prev.sources[0].fillYears['2026'],{first:rows[0].time,last:rows[2].time});
+  const trades=(year,view)=>tradePage(h,l,new URLSearchParams({year,view}));
+  assert.equal(trades('2026','fills').count,3);assert.equal(trades('2027','fills').count,2);
+  assert.equal(trades('2026','rounds').count,1);assert.equal(trades('2027','rounds').rows[0].entry,rows[2].time);
+  assert.equal(trades('2027','combined').totals.pnl,600);
+  assert.equal(trades('2028','combined').count,0);assert.throws(()=>trades('x','fills'),/tax year/);
+});
+test('annual modeled totals include zero for sequences without a match and use short completion year',async()=>{
+  const {collectOutcome}=await import('../outcome.mjs');
+  const h={...emptyHistory(),accounts:{a:'taxable',ira:'retirement'},registrations:{ira:'Roth IRA'}};
+  const match={sale:Date.parse('2026-12-31T15:00Z'),replacement:Date.parse('2027-01-04T15:00Z'),
+    saleAccount:'a',replacementAccount:'ira',cents:200,treatment:'permanent'};
+  const outcome={count:0,views:{}};
+  const state={lots:[],losses:[],matches:[match]};
+  collectOutcome(outcome,state,h);
+  collectOutcome(outcome,{...state,matches:[{...match,short:true,completion:'2027-01-04',treatment:'IRA sale · review'}]},h);
+  assert.deepEqual(outcome.years.all['2026'].permanent,{min:0,max:200});
+  assert.deepEqual(outcome.years.roth['2027'].pending,{min:0,max:200});
+  assert.deepEqual(outcome.years.all['2026'].pending,{min:0,max:0});
+});
+
+test('available loss years include short settlement in a year without fills',()=>{
+  const h={...emptyHistory(),accounts:{a:'taxable'}};
+  h.batches={yearEnd:[
+    {...fill(0,1,10),time:Date.parse('2021-12-01T15:00Z')},
+    {...fill(0,-1,11),time:Date.parse('2021-12-10T15:00Z')},
+    {...fill(0,-1,10),opening:true,time:Date.parse('2021-12-15T15:00Z')},
+    {...fill(0,1,11),opening:false,time:Date.parse('2021-12-31T15:00Z')}
+  ]};
+  const l=buildLedger(h,Date.parse('2022-02-15T15:00Z'));
+  const report=analysis(l,100,h);
+  assert.deepEqual(Object.keys(report.sources[0].fillYears),['2021']);
+  assert.deepEqual(report.lossYears,['2022']);
+  assert.equal(analysis(l,100,h,'all',undefined,'2022').matchedCents,100);
 });

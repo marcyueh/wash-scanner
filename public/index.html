@@ -17,6 +17,13 @@
 <aside id="tutorialStep" class="tutorial-step" aria-labelledby="tutorialTitle" hidden>
 <div aria-live="polite"><h2 id="tutorialTitle" tabindex="-1"></h2><p id="tutorialText"></p></div><button class="outline" id="skipStep" type="button">Skip guide</button></aside>
 <section id="scanner"><div class="heading"><div><h1>Symbol scanner</h1><p>Filter symbols by spread, trading volume, price, and trade history.</p></div><div class="asof" id="fillStatus"></div></div>
+<div class="panel symbol-check">
+  <form id="checkForm">
+    <div><h2><label for="checkTicker">Wash-sale window</label></h2><p class="hint">Checks buys and sells across saved accounts. Watchlist filters don’t apply.</p></div>
+    <div class="check-entry"><input id="checkTicker" placeholder="e.g. UAL" maxlength="12" autocomplete="off" autocapitalize="characters" spellcheck="false" required><button class="primary" id="checkButton" disabled>Check symbol</button></div>
+  </form>
+  <div id="checkResult" role="status" aria-live="polite" aria-atomic="true"></div>
+</div>
 <div class="panel criteria"><div class="panel-title"><h2>Scan criteria</h2></div><form id="filters"><fieldset id="eligibility"><label>Symbols to include<select id="universe"><option value="new">New symbols only</option><option value="noLoss">New + previously traded without a taxable loss</option><option value="risk">New + previously traded within risk limit</option><option value="roth">Roth mode · screen both buy and sell</option></select></label><label id="riskLabel" hidden>Maximum current loss at risk per symbol ($)<input id="riskLimit" type="number" min="0" max="1000000000" step="0.01" value="0" required disabled></label></fieldset><div id="scanRanges"></div><div class="criteria-actions"><span class="hint" id="criteriaStatus" role="status"></span><button class="primary" id="run" disabled>Scan watchlist</button></div></form>
 <details><summary>Skipped symbols <span id="skipCount"></span></summary><form id="skipForm" class="toolbar"><label>Symbol<input id="skipSymbol" placeholder="Ticker" required></label><button class="outline">Skip symbol</button></form><div class="skip-list" id="skippedSymbols"></div></details></div>
 <div class="metrics"><div><span>Symbols scanned</span><strong id="mScanned">—</strong></div><div><span>Within all ranges</span><strong id="mRange">—</strong></div><div><span>Eligible symbols</span><strong id="mWithin">—</strong></div><div><span>Held out in range</span><strong id="mHeld">—</strong></div></div>
@@ -31,15 +38,16 @@
 <dialog id="deleteListDialog" aria-labelledby="deleteListHeading" aria-describedby="deleteListInfo"><div class="pad">
 <h2 id="deleteListHeading">Delete saved watchlist?</h2><p id="deleteListInfo"></p><div class="actions"><button class="outline" id="cancelDeleteList" autofocus>Cancel</button><button class="danger-confirm" id="confirmDeleteList">Delete watchlist</button></div></div></dialog>
 
-<section id="analysis" hidden><div class="heading"><div><h1>Wash-sale analysis</h1><p>Track open loss windows, replacement trades and positions carrying deferred losses.</p></div><a class="outline" href="#scanner">Open scanner ↗</a></div>
+<section id="analysis" hidden><div class="heading"><div><h1>Wash-sale analysis</h1><p>Track open loss windows, replacement trades and positions carrying deferred losses.</p></div><div class="report-tools"><label>Tax year<select id="analysisYear"><option value="all">All years</option></select></label><a class="outline" href="#scanner">Open scanner ↗</a></div></div>
 <div class="account-tabs" id="accountTabs" role="group" aria-label="Analysis account"><button data-account="all" aria-pressed="true">All accounts</button><button data-account="regular" aria-pressed="false">Regular</button><button data-account="roth" aria-pressed="false">Roth</button><button data-account="tradestation" aria-pressed="false">TradeStation</button></div>
 <p class="hint scope-note" id="accountNote"></p><div id="washMetrics" class="metrics"></div>
 <section class="panel coverage-panel"><div class="panel-title"><div><h2>Wash-sale cutoff and source dates</h2><p id="cutoffSummary"></p></div></div>
-<div class="table-wrap" id="sourceDates"></div><p class="note">Each source cutoff is 30 calendar days before its statement end, successful sync, or latest known fill. Earlier trades can still affect cost basis. See Open windows for each symbol’s first date outside its loss window.</p></section>
+<div class="table-wrap" id="sourceDates"></div><p class="note" id="cutoffNote">Each source cutoff is 30 calendar days before its statement end, successful sync, or latest known fill. Earlier trades can still affect cost basis. See Open windows for each symbol’s first date outside its loss window.</p></section>
 <div class="panel"><div class="panel-title"><div><h2>Loss inventory</h2><p id="washCoverage"></p></div></div>
 <div class="tabs" id="analysisTabs"><button data-tab="open">Open windows</button><button data-tab="calendar">Calendar</button><button data-tab="carried">Open replacements</button><button data-tab="symbols">By symbol</button><button data-tab="matches">Matched lots</button><button data-tab="basis">Recalculated sales</button><button data-tab="review">Needs review</button><button data-tab="pending">Matched Roth sales – tax treatment pending</button></div><div id="washRows" class="table-wrap"></div><div class="note" id="washNote"></div></div></section>
 
-<section id="history" hidden><div class="heading"><div><h1>Trade history</h1><p>Inspect execution prices, reconciled cash and realized results by fill.</p></div><a class="outline" href="#analysis">View wash sales ↗</a></div>
+<section id="history" hidden><div class="heading"><div><h1>Trade history</h1><p>Inspect execution prices, reconciled cash and realized results by fill.</p></div><div class="report-tools"><label>Tax year<select id="historyYear"><option value="all">All years</option></select></label><a class="outline" href="#analysis">View wash sales ↗</a></div></div>
+<details class="panel coverage-panel history-coverage"><summary>Account coverage dates</summary><div id="historySources" class="table-wrap"></div></details>
 <div id="tradeMetrics" class="metrics"></div><div class="panel"><div class="panel-title"><div><h2>Execution ledger</h2><p id="tradeCoverage"></p></div></div>
 <div class="tabs" id="tradeTabs"><button data-view="fills" class="active">Executions</button><button data-view="rounds">Round trips</button><button data-view="combined">Combined by symbol</button></div>
 <form id="tradeFilter" class="toolbar"><label>Symbol<input type="search" id="tradeSymbol" placeholder="Search ticker" autocomplete="off"></label><label id="sideLabel">Side<select id="tradeSide"><option value="all">All sides</option><option value="buy">Buy</option><option value="sell">Sell</option></select></label><label id="outcomeLabel" hidden>Outcome<select id="tradeOutcome"><option value="all">All outcomes</option><option value="win">Win</option><option value="loss">Loss</option><option value="flat">Flat</option></select></label><label><span id="dateLabel">Trade date (ET)</span><input id="tradeDay" type="date"></label><label class="check" id="washOnlyLabel"><input type="checkbox" id="washOnly"> Disallowed loss only</label><button type="reset" class="outline">Clear filters</button></form>
@@ -57,7 +65,7 @@
 <div class="panel"><div class="panel-title"><div><h2>Import log</h2><p>Statements saved to the live workspace</p></div></div><div class="table-wrap" id="importLog"></div></div></section>
 </main>
 <footer class="workspace-notice" aria-label="Application information">
-<p><strong>Wash Scanner v1.1.0</strong></p>
+<p><strong>Wash Scanner v1.2.0</strong></p>
 <p>For reference only. Verify estimates against your broker records before trading or filing taxes.</p>
 <details><summary>Legal disclaimer</summary>
 <p>Wash Scanner is for reference only. Its watchlists, clearance dates and loss amounts are estimates based on the records you supply. Missing trades, unposted fees or activity in another account can change a result. A symbol appearing on a watchlist does not guarantee that trading it will avoid a wash sale.</p>

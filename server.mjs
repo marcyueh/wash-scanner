@@ -11,7 +11,7 @@ import { workspaceKeys, saveKeys, forgetKeys } from './credential-store.mjs';
 import { saveJson } from './storage.mjs';
 import { canonical, emptyHistory, mergeStatement, parseStatement, shiftDate, tradeDate } from './statement.mjs';
 import { accountLabel, analysis, parseReport, tradePage } from './reporting.mjs';
-import { buildLedger, calendarRiskChanges, criteria, defaults, watchlist, withinQuoteRanges } from './wash.mjs';
+import { buildLedger, calendarRiskChanges, criteria, defaults, washWindow, watchlist, withinQuoteRanges } from './wash.mjs';
 import { sampleHistory, sampleQuotes } from './sample.mjs';
 import { brokerAccounts, orderUpdates, mergeOrders } from './brokerage.mjs';
 
@@ -158,7 +158,7 @@ function createWorkspace(profile,dataDir) {
     const h = mode === 'live' ? history : sample;
     const ledger = ledgerFor(h);
     return {profile,mode,filters,broker:syncStatus(),connected:!!provider.auth,...credentialStatus(),
-      history:{first:ledger.first,last:ledger.last,count:ledger.count,accounts:ledger.accounts,hasTaxableFills:ledger.hasTaxableFills,
+      history:{version:versionOf(h),first:ledger.first,last:ledger.last,count:ledger.count,accounts:ledger.accounts,hasTaxableFills:ledger.hasTaxableFills,
         assumptions:ledger.assumptions.map(note=>({...note,entries:note.entries.map(f=>({
           time:f.time,brokerOpened:f.brokerOpened,qty:f.qty,price:f.price,opening:f.opening,account:accountLabel(h,f.account)
         }))})),
@@ -166,6 +166,24 @@ function createWorkspace(profile,dataDir) {
         hasIra:Object.values(h.accounts).includes('retirement'),
         ...analysis(ledger,100,h,'all',mode==='live'?syncStatus().checkedAt:undefined)},result:scanResult(mode,h,ledger),
       progress:mode === 'live' && liveJob ? scanProgress() : null};
+  }
+  async function checkSymbol(mode,data,res){
+    const symbol=typeof data.symbol==='string'?canonical(data.symbol):'';
+    if(!/^[A-Z]{1,6}(?:\.[A-Z])?$/.test(symbol))throw Error('Enter one stock symbol, such as UAL or BRK.B.');
+    let refreshed=false;
+    if(mode==='live' && history.tradestation && provider.auth && provider.accountAccess){
+      const controller=new AbortController();
+      res.on('close',()=>{if(!res.writableEnded)controller.abort();});
+      const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(15000)]);
+      try{
+        await Promise.race([syncBroker(),aborted(signal,res)]);
+        refreshed=!signal.aborted;
+      }catch{ /* Keep the saved window visible with a sync warning below. */ }
+    }
+    const h=mode==='live'?history:sample,ledger=ledgerFor(h);
+    const warning=mode==='live' && h.tradestation && !refreshed?
+      'TradeStation orders were not refreshed. Using saved records only.':'';
+    return {...washWindow(ledger,symbol),warning,version:versionOf(h),day:tradeDate(ledger.asOf)};
   }
   async function sweep(job,filters) {
     const signal = job.controller.signal;
@@ -284,7 +302,7 @@ function createWorkspace(profile,dataDir) {
       }
       if (url.pathname === '/api/analysis') {
         const h=mode==='live'?history:sample,scope=url.searchParams.get('account') || 'all';
-        return json(res,200,analysis(ledgerFor(h),100,h,scope,mode==='live'?syncStatus().checkedAt:undefined));
+        return json(res,200,analysis(ledgerFor(h),100,h,scope,mode==='live'?syncStatus().checkedAt:undefined,url.searchParams.get('year')));
       }
       if (url.pathname === '/api/syncstatus')return json(res,200,syncStatus());
       if (url.pathname === '/api/brokeraccounts') {
@@ -362,6 +380,7 @@ function createWorkspace(profile,dataDir) {
       return json(res,200,view(mode));
     }
     if (url.pathname === '/api/stop') { if(mode==='live')liveJob?.controller.abort(); return json(res,200,{}); }
+    if (url.pathname === '/api/checksymbol') return json(res,200,await checkSymbol(mode,data,res));
     if (url.pathname === '/api/skip') {
       const symbol=canonical(String(data.symbol || ''));
       if (!/^[A-Z0-9][A-Z0-9.]{0,23}$/.test(symbol) || typeof data.skip!=='boolean') throw Error('Choose a valid ticker.');

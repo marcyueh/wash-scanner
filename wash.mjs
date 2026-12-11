@@ -255,6 +255,43 @@ export function criteria(input) {
   return f;
 }
 
+// Both views use the ledger's unmatched long and short losses, including
+// the latest possible expiration across modeled broker order sequences.
+function windowDates(state){
+  const view=state?.outcome?.views.all;
+  let buy=view?.lastLongDay,sell=view?.lastShortDay;
+  if(!view && !state?.reasons.size){
+    for(const loss of state?.losses??[]){
+      if(loss.short)sell=Math.max(sell??-Infinity,loss.day);
+      else buy=Math.max(buy??-Infinity,loss.day);
+    }
+  }
+  return {buyClearDate:buy==null?null:afterWindow(buy),sellClearDate:sell==null?null:afterWindow(sell)};
+}
+
+export function washWindow(ledger,symbol){
+  const state=ledger.symbols.get(symbol),view=state?.outcome?.views.all;
+  const base={symbol,fills:state?.fillCount??0};
+  if(!ledger.hasTaxableFills)return {...base,status:'review',reason:'Import taxable trades to check wash-sale windows.'};
+  if(state?.reasons.size && !view)return {...base,status:'review',reason:[...state.reasons].join(' · ')};
+  const {buyClearDate,sellClearDate}=windowDates(state);
+  const clearDate=[buyClearDate,sellClearDate].filter(Boolean).sort().at(-1);
+  const riskCents=view?.risk.max??(state?.losses??[]).reduce((sum,l)=>sum+l.qty*l.perShare,0);
+  const result={...base,status:clearDate?'active':'clear',buyClearDate,sellClearDate,clearDate,
+    riskCents,minRiskCents:view?.risk.min??riskCents,modeled:!!view};
+  const root=symbol.split('.')[0];
+  for(const [other,related] of ledger.symbols){
+    if(other===symbol || other.split('.')[0]!==root)continue;
+    const dates=windowDates(related);
+    if(dates.buyClearDate || dates.sellClearDate || (related.reasons.size && !related.outcome)){
+      result.reason='Check related share class '+other+' in your records.';
+      if(!clearDate)result.status='review';
+      break;
+    }
+  }
+  return result;
+}
+
 export function withinQuoteRanges(quote,f){
   return [quote.spread,quote.price,quote.volume].every(Number.isFinite) &&
     quote.spread>=f.min && quote.spread<=f.max && quote.volume>=f.volumeMin && quote.volume<=f.volumeMax &&
@@ -276,14 +313,10 @@ export function watchlist(quotes, ledger, f) {
     const outcome=state?.outcome, view=outcome?.views.all;
     let reason = [...(state?.reasons ?? [])].join(' · ');
     let riskCents=0;
-    let buyClearDate=null,sellClearDate=null;
+    const {buyClearDate,sellClearDate}=f.universe==='roth'?windowDates(state):{};
     if(view && ['roth','risk','noLoss'].includes(f.universe)){
       // Only release a reviewed symbol when every modeled outcome supports
       // the requested scanner mode. Preserve the ordinary new-symbol rule.
-      if(f.universe==='roth'){
-        if(view.lastLongDay!=null)buyClearDate=afterWindow(view.lastLongDay);
-        if(view.lastShortDay!=null)sellClearDate=afterWindow(view.lastShortDay);
-      }
       if(outcome.openPosition)reason='Position may still be open';
       else if(view.pending.max>0)reason='IRA match needs review';
       else if(f.universe==='noLoss')reason=outcome.priorLoss?'Prior loss on a taxable lot':'';
@@ -291,14 +324,6 @@ export function watchlist(quotes, ledger, f) {
         riskCents=view.risk.max;
         reason=riskCents>Math.round(f.riskLimit*100)+1e-8?'Current loss at risk exceeds limit':'';
       }else reason='';
-    }else if(f.universe==='roth' && state && !reason){
-      // The ledger keeps only unmatched taxable loss slices in active windows.
-      for(const loss of state.losses){
-        const date=afterWindow(loss.day);
-        if(loss.short){
-          if(!sellClearDate || date>sellClearDate)sellClearDate=date;
-        }else if(!buyClearDate || date>buyClearDate)buyClearDate=date;
-      }
     }
     if(state?.fillCount && !view){
       if(!f.universe || f.universe==='new')reason ||= 'Previously traded';
